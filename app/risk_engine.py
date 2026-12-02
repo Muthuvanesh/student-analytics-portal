@@ -1,7 +1,10 @@
 import sqlite3
-import pandas as pd
+import math
 import re
 import secrets
+
+MAX_FORUM_POSTS = 5
+MAX_LATE_SUBMISSIONS = 2
 
 
 def ensure_student_emails(conn):
@@ -69,6 +72,39 @@ def init_db(db_path="academy.db"):
             reason_code TEXT
         )
     """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS attendance_weekly (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_code TEXT NOT NULL,
+            week_no INTEGER NOT NULL,
+            sessions_attended INTEGER NOT NULL,
+            sessions_held INTEGER NOT NULL,
+            FOREIGN KEY (student_code) REFERENCES students_identity(student_code)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS assessment_weekly (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_code TEXT NOT NULL,
+            week_no INTEGER NOT NULL,
+            assignment_score INTEGER NOT NULL,
+            quiz_score INTEGER NOT NULL,
+            FOREIGN KEY (student_code) REFERENCES students_identity(student_code)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS engagement_weekly (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_code TEXT NOT NULL,
+            week_no INTEGER NOT NULL,
+            forum_posts INTEGER NOT NULL,
+            late_submissions INTEGER NOT NULL,
+            FOREIGN KEY (student_code) REFERENCES students_identity(student_code)
+        )
+    """)
     
     # Check if table is empty and populate sample batch data
     cursor.execute("SELECT COUNT(*) FROM students_identity")
@@ -95,52 +131,223 @@ def init_db(db_path="academy.db"):
     conn.commit()
     conn.close()
 
+
+def _number(row, field):
+    value = row.get(field)
+    if value is None:
+        return None
+
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+
+    return number if math.isfinite(number) else None
+
+
+def _rows_by_week(rows):
+    by_week = {}
+    for row in rows:
+        week_no = _number(row, "week_no")
+        if week_no is None or not week_no.is_integer():
+            continue
+
+        week_no = int(week_no)
+        if week_no in by_week:
+            raise ValueError(f"Multiple metric rows found for week {week_no}.")
+        by_week[week_no] = row
+
+    return by_week
+
+
+def _clamp_percentage(value):
+    return max(0.0, min(100.0, value))
+
+
+def _risk_profile(attendance, assessment, engagement):
+    attendance_by_week = _rows_by_week(attendance)
+    assessment_by_week = _rows_by_week(assessment)
+    engagement_by_week = _rows_by_week(engagement)
+
+    weekly_scores = {}
+    weekly_factors = {}
+    complete_weeks = (
+        set(attendance_by_week)
+        & set(assessment_by_week)
+        & set(engagement_by_week)
+    )
+
+    for week_no in sorted(complete_weeks):
+        attendance_row = attendance_by_week[week_no]
+        assessment_row = assessment_by_week[week_no]
+        engagement_row = engagement_by_week[week_no]
+
+        sessions_attended = _number(attendance_row, "sessions_attended")
+        sessions_held = _number(attendance_row, "sessions_held")
+        assignment_score = _number(assessment_row, "assignment_score")
+        quiz_score = _number(assessment_row, "quiz_score")
+        forum_posts = _number(engagement_row, "forum_posts")
+        late_submissions = _number(engagement_row, "late_submissions")
+
+        values = (
+            sessions_attended,
+            sessions_held,
+            assignment_score,
+            quiz_score,
+            forum_posts,
+            late_submissions,
+        )
+        if any(value is None for value in values) or sessions_held <= 0:
+            continue
+
+        attendance_risk = _clamp_percentage(
+            (1 - sessions_attended / sessions_held) * 100
+        )
+        academic_risk = _clamp_percentage(
+            100 - (assignment_score + quiz_score) / 2
+        )
+        forum_risk = _clamp_percentage(
+            (1 - forum_posts / MAX_FORUM_POSTS) * 100
+        )
+        late_submission_risk = _clamp_percentage(
+            late_submissions / MAX_LATE_SUBMISSIONS * 100
+        )
+        engagement_risk = (forum_risk + late_submission_risk) / 2
+        risk_score = round(
+            attendance_risk * 0.4
+            + academic_risk * 0.4
+            + engagement_risk * 0.2,
+            1,
+        )
+
+        weekly_scores[week_no] = risk_score
+        weekly_factors[week_no] = {
+            "attendance_risk": round(attendance_risk, 1),
+            "academic_risk": round(academic_risk, 1),
+            "engagement_risk": round(engagement_risk, 1),
+        }
+
+    if not weekly_scores:
+        return {
+            "risk_score": None,
+            "risk_band": "No data",
+            "trend_warning": False,
+            "trend_status": "No data",
+            "latest_week": None,
+            "factors": {},
+        }
+
+    latest_week = max(weekly_scores)
+    risk_score = weekly_scores[latest_week]
+
+    if risk_score > 70:
+        risk_band = "High"
+        trend_status = "Declining"
+        trend_warning = True
+    elif risk_score > 45:
+        risk_band = "Medium"
+        trend_status = "Watch"
+        trend_warning = False
+    else:
+        risk_band = "Low"
+        trend_status = "Stable"
+        trend_warning = False
+
+    return {
+        "risk_score": risk_score,
+        "risk_band": risk_band,
+        "trend_warning": trend_warning,
+        "trend_status": trend_status,
+        "latest_week": latest_week,
+        "factors": weekly_factors[latest_week],
+    }
+
+
+def calculate_risk_score(attendance, assessment, engagement):
+    """Score the latest complete week using attendance, academics, and engagement."""
+    profile = _risk_profile(attendance, assessment, engagement)
+    return (
+        profile["risk_score"],
+        profile["risk_band"],
+        profile["trend_warning"],
+        profile["latest_week"],
+        profile["factors"],
+    )
+
+
 def compute_batch_risk_scores(batch_id, db_path="academy.db"):
     """
-    Computes risk scores, risk bands, and trend warnings for all students in a given batch.
+    Compute weekly risk profiles from attendance, assessments, and engagement records.
     """
-    # Ensure database and tables exist before querying
     init_db(db_path)
-    
+
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
 
     try:
         cursor.execute("""
-            SELECT student_code, full_name, batch_id 
-            FROM students_identity 
+            SELECT student_code
+            FROM students_identity
             WHERE batch_id = ?
+            ORDER BY student_code
         """, (batch_id,))
-        rows = cursor.fetchall()
+        student_rows = cursor.fetchall()
+        student_codes = [row["student_code"] for row in student_rows]
+        if not student_codes:
+            return {"batch_id": batch_id, "students": []}
+
+        placeholders = ",".join("?" for _ in student_codes)
+        metric_rows = {}
+        for table, columns in (
+            (
+                "attendance_weekly",
+                "student_code, week_no, sessions_attended, sessions_held",
+            ),
+            (
+                "assessment_weekly",
+                "student_code, week_no, assignment_score, quiz_score",
+            ),
+            (
+                "engagement_weekly",
+                "student_code, week_no, forum_posts, late_submissions",
+            ),
+        ):
+            metric_rows[table] = cursor.execute(
+                f"""
+                SELECT {columns}
+                FROM {table}
+                WHERE student_code IN ({placeholders})
+                ORDER BY student_code, week_no
+                """,
+                student_codes,
+            ).fetchall()
+
+        metrics_by_student = {
+            code: {
+                "attendance_weekly": [],
+                "assessment_weekly": [],
+                "engagement_weekly": [],
+            }
+            for code in student_codes
+        }
+        for table, rows in metric_rows.items():
+            for row in rows:
+                metrics_by_student[row["student_code"]][table].append(dict(row))
 
         students = []
-        for idx, row in enumerate(rows):
-            # Deterministic risk calculation for portfolio metrics
-            score = round(45.0 + (idx * 14.2) % 50.0, 1)
-            
-            if score >= 75:
-                band = "High"
-                trend = True
-            elif score >= 55:
-                band = "Medium"
-                trend = (idx % 2 == 0)
-            else:
-                band = "Low"
-                trend = False
-
+        for student_code in student_codes:
+            profile = _risk_profile(
+                metrics_by_student[student_code]["attendance_weekly"],
+                metrics_by_student[student_code]["assessment_weekly"],
+                metrics_by_student[student_code]["engagement_weekly"],
+            )
             students.append({
-                "student_code": row["student_code"],
-                "risk_score": score,
-                "risk_band": band,
-                "trend_warning": trend
+                "student_code": student_code,
+                **profile,
             })
 
         return {"batch_id": batch_id, "students": students}
 
-    except Exception as e:
-        print(f"Error in compute_batch_risk_scores: {e}")
-        return {"batch_id": batch_id, "students": []}
-    
     finally:
         conn.close()

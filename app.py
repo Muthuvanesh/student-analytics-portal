@@ -1886,6 +1886,10 @@ section[data-testid="stSidebar"] [role="radio"] {
     color: #dc2626;
 }
 
+.trend-watch {
+    color: #d97706;
+}
+
 .trend-stable {
     color: #16a34a;
 }
@@ -1934,6 +1938,7 @@ section[data-testid="stSidebar"] [role="radio"] {
 .chip-high { background: #fee2e2; color: #991b1b; }
 .chip-medium { background: #fef3c7; color: #92400e; }
 .chip-low { background: #dcfce7; color: #166534; }
+.chip-no-data { background: #e2e8f0; color: #475569; }
 
 /* ---------- Identity result ---------- */
 
@@ -2147,7 +2152,7 @@ st.markdown(DASHBOARD_CSS, unsafe_allow_html=True)
 # =====================================================
 
 
-BAND_ORDER = ["High", "Medium", "Low"]
+BAND_ORDER = ["High", "Medium", "Low", "No data"]
 
 REASON_LABELS = {
     "COUNSELING_INTERVENTION": "Counseling intervention",
@@ -2211,6 +2216,31 @@ def load_cohort(batch, db_path):
     return students, now_ist().strftime("%d %b %Y, %H:%M IST")
 
 
+def risk_analytics_code_map(df, batch_order):
+    code_map = {}
+
+    for batch_index, batch_id in enumerate(batch_order, start=1):
+        codes = sorted(
+            df.loc[df["batch_id"] == batch_id, "student_code"]
+            .dropna()
+            .astype(str)
+            .unique()
+        )
+        if len(codes) > 100:
+            raise ValueError(
+                f"Batch {batch_id} has more than 100 students; "
+                "the risk analytics code range would overlap the next batch."
+            )
+
+        first_number = batch_index * 100
+        code_map.update({
+            (batch_id, code): f"STU-2026-{first_number + offset:03d}"
+            for offset, code in enumerate(codes)
+        })
+
+    return code_map
+
+
 def get_batch_ids():
     conn = get_db_connection()
 
@@ -2230,7 +2260,12 @@ def get_batch_ids():
 
 
 def band_chip(band):
-    css = {"High": "chip-high", "Medium": "chip-medium", "Low": "chip-low"}.get(band, "chip-low")
+    css = {
+        "High": "chip-high",
+        "Medium": "chip-medium",
+        "Low": "chip-low",
+        "No data": "chip-no-data",
+    }.get(band, "chip-no-data")
     return f'<span class="chip {css}">{esc(band)}</span>'
 
 
@@ -2239,13 +2274,19 @@ def highlight_risk(value):
         return "background-color:#fee2e2; color:#991b1b; font-weight:600;"
     if value == "Medium":
         return "background-color:#fef3c7; color:#92400e; font-weight:600;"
-    return "background-color:#dcfce7; color:#166534; font-weight:600;"
+    if value == "Low":
+        return "background-color:#dcfce7; color:#166534; font-weight:600;"
+    return "background-color:#e2e8f0; color:#475569; font-weight:600;"
 
 
 def highlight_trend(value):
     if value.startswith("↓"):
         return "color:#dc2626; font-weight:700;"
-    return "color:#16a34a; font-weight:700;"
+    if value.startswith("◉"):
+        return "color:#d97706; font-weight:700;"
+    if value.startswith("→"):
+        return "color:#16a34a; font-weight:700;"
+    return "color:#64748b; font-weight:600;"
 
 
 # =====================================================
@@ -2419,6 +2460,7 @@ if active_view == "Risk Analytics":
                     "High risk": int((cohort_df["risk_band"] == "High").sum()),
                     "Medium risk": int((cohort_df["risk_band"] == "Medium").sum()),
                     "Low risk": int((cohort_df["risk_band"] == "Low").sum()),
+                    "No data": int((cohort_df["risk_band"] == "No data").sum()),
                     "Declining trend": int(cohort_df["trend_warning"].sum()),
                 })
         else:
@@ -2437,7 +2479,8 @@ if active_view == "Risk Analytics":
                 "student_code",
                 "risk_score",
                 "risk_band",
-                "trend_warning"
+                "trend_warning",
+                "trend_status",
             ]
 
             missing_columns = [c for c in required_columns if c not in df.columns]
@@ -2451,12 +2494,17 @@ if active_view == "Risk Analytics":
                 df = df[required_columns].copy()
                 df["risk_score"] = pd.to_numeric(df["risk_score"], errors="coerce")
                 df["trend_warning"] = df["trend_warning"].fillna(False).astype(bool)
+                display_code_map = risk_analytics_code_map(df, batch_ids)
+                df["display_student_code"] = [
+                    display_code_map[(batch, str(code))]
+                    for batch, code in zip(df["batch_id"], df["student_code"])
+                ]
 
                 total = len(df)
                 high_count = int((df["risk_band"] == "High").sum())
                 med_count = int((df["risk_band"] == "Medium").sum())
                 low_count = int((df["risk_band"] == "Low").sum())
-                other_count = total - high_count - med_count - low_count
+                no_data_count = int((df["risk_band"] == "No data").sum())
                 declining_count = int(df["trend_warning"].sum())
 
                 percentage_scope = "of all students" if is_overall else "of cohort"
@@ -2470,7 +2518,7 @@ if active_view == "Risk Analytics":
                     ("High", high_count, "seg-high"),
                     ("Medium", med_count, "seg-med"),
                     ("Low", low_count, "seg-low"),
-                    ("Other", other_count, "seg-other"),
+                    ("No data", no_data_count, "seg-other"),
                 ):
                     if count:
                         segments += (
@@ -2508,12 +2556,18 @@ if active_view == "Risk Analytics":
                             <div class="stat-value">{declining_count}</div>
                             <div class="stat-note">{pct(declining_count)}</div>
                         </div>
+                        <div class="stat">
+                            <div class="stat-label">No data</div>
+                            <div class="stat-value">{no_data_count}</div>
+                            <div class="stat-note">Missing complete weekly metrics</div>
+                        </div>
                     </div>
                     <div class="comp-bar">{segments}</div>
                     <div class="comp-legend">
                         <span><i class="dot seg-high"></i>High {high_count}</span>
                         <span><i class="dot seg-med"></i>Medium {med_count}</span>
                         <span><i class="dot seg-low"></i>Low {low_count}</span>
+                        <span><i class="dot seg-other"></i>No data {no_data_count}</span>
                     </div>
                 </div>
                 """)
@@ -2531,6 +2585,7 @@ if active_view == "Risk Analytics":
                             "High risk": st.column_config.NumberColumn("High risk"),
                             "Medium risk": st.column_config.NumberColumn("Medium risk"),
                             "Low risk": st.column_config.NumberColumn("Low risk"),
+                            "No data": st.column_config.NumberColumn("No data"),
                             "Declining trend": st.column_config.NumberColumn("Declining trend"),
                         }
                     )
@@ -2578,10 +2633,29 @@ if active_view == "Risk Analytics":
                         filtered = df[df["risk_band"].isin(chosen_bands)]
 
                         if search_text.strip():
-                            filtered = filtered[
-                                filtered["student_code"].astype(str).str.contains(
-                                    search_text.strip(), case=False, na=False, regex=False
+                            search_term = search_text.strip()
+                            matches_source_code = (
+                                filtered["student_code"]
+                                .astype(str)
+                                .str.contains(
+                                    search_term,
+                                    case=False,
+                                    na=False,
+                                    regex=False
                                 )
+                            )
+                            matches_display_code = (
+                                filtered["display_student_code"]
+                                .astype(str)
+                                .str.contains(
+                                    search_term,
+                                    case=False,
+                                    na=False,
+                                    regex=False
+                                )
+                            )
+                            filtered = filtered[
+                                matches_source_code | matches_display_code
                             ]
 
                         if declining_only:
@@ -2598,13 +2672,20 @@ if active_view == "Risk Analytics":
                             if is_overall:
                                 display_columns.insert(0, "batch_id")
                             display_df = filtered[display_columns].copy()
-                            display_df["trend_status"] = filtered["trend_warning"].map(
-                                lambda v: "↓ Declining" if v else "→ Stable"
-                            )
-                            download_df = filtered.copy()
-                            download_df["trend_warning"] = download_df[
-                                "trend_warning"
-                            ].map(lambda v: "Declining" if v else "Stable")
+                            display_df["student_code"] = filtered["display_student_code"]
+                            display_df["trend_status"] = filtered["trend_status"].map({
+                                "Declining": "↓ Declining",
+                                "Watch": "◉ Watch",
+                                "Stable": "→ Stable",
+                                "Insufficient history": "— Insufficient history",
+                                "No data": "— No data",
+                            })
+                            download_df = filtered.drop(
+                                columns=["display_student_code"]
+                            ).copy()
+                            download_df["student_code"] = filtered["display_student_code"]
+                            download_df["trend_warning"] = download_df["trend_status"]
+                            download_df = download_df.drop(columns=["trend_status"])
                             if not is_overall:
                                 download_df = download_df.drop(columns=["batch_id"])
 
@@ -2652,7 +2733,8 @@ if active_view == "Risk Analytics":
                 # ----- Watchlist -----
                 with watch_col:
                     with st.container(border=True):
-                        top_students = df.sort_values(
+                        scored_students = df[df["risk_score"].notna()]
+                        top_students = scored_students.sort_values(
                             ["trend_warning", "risk_score"],
                             ascending=[False, False],
                             na_position="last"
@@ -2661,19 +2743,35 @@ if active_view == "Risk Analytics":
                         rows = ""
                         for _, row in top_students.iterrows():
                             score_text = "" if pd.isna(row["risk_score"]) else f"{row['risk_score']:.1f}"
-                            trend_label = "Declining" if row["trend_warning"] else "Stable"
+                            trend_label = row["trend_status"]
                             trend_text = f"{trend_label} trend"
-                            trend_class = (
-                                "trend-declining" if row["trend_warning"] else "trend-stable"
-                            )
-                            trend_icon = trend_image(row["trend_warning"])
+                            trend_class = {
+                                "Declining": "trend-declining",
+                                "Watch": "trend-watch",
+                                "Stable": "trend-stable",
+                            }.get(trend_label, "")
+                            trend_icon_html = ""
+                            if trend_label in {"Declining", "Stable"}:
+                                trend_icon = trend_image(row["trend_warning"])
+                                trend_icon_html = (
+                                    f'<img class="trend-icon {trend_class}" '
+                                    f'src="{trend_icon}" alt="{esc(trend_text)}" '
+                                    f'title="{esc(trend_text)}">'
+                                )
                             rows += f"""
                             <div class="watch-row">
                                 <div>
-                                    <div class="watch-code">{esc(row['student_code'])}</div>
-                                    <div class="watch-meta">{band_chip(row['risk_band'])}<img class="trend-icon {trend_class}" src="{trend_icon}" alt="{trend_text}" title="{trend_text}"><span class="trend-status {trend_class}">{trend_label}</span></div>
+                                    <div class="watch-code">{esc(row['display_student_code'])}</div>
+                                    <div class="watch-meta">{band_chip(row['risk_band'])}{trend_icon_html}<span class="trend-status {trend_class}">{esc(trend_label)}</span></div>
                                 </div>
                                 <div class="watch-score">{score_text}</div>
+                            </div>
+                            """
+
+                        if not rows:
+                            rows = """
+                            <div class="empty-state">
+                                Risk data is not available until complete weekly metrics are recorded.
                             </div>
                             """
 
@@ -2694,17 +2792,36 @@ if active_view == "Risk Analytics":
 
 
 if active_view == "Identity Lookup":
+    lookup_records = []
     try:
         lookup_batch_ids = batch_ids if is_overall else [batch_id]
-        students_lookup = []
-        for cohort_id in lookup_batch_ids:
-            cohort_students, _ = load_cohort(cohort_id, str(DB_PATH))
-            students_lookup.extend(cohort_students)
-        student_codes = [
-            s.get("student_code") for s in students_lookup if s.get("student_code")
-        ]
-    except Exception:
-        student_codes = []
+        if lookup_batch_ids:
+            placeholders = ",".join("?" for _ in lookup_batch_ids)
+            conn = get_db_connection()
+            try:
+                lookup_records = conn.execute(
+                    f"""
+                SELECT student_code, full_name, email, batch_id, enrolled_on
+                    FROM students_identity
+                    WHERE batch_id IN ({placeholders})
+                    ORDER BY full_name, email
+                    """,
+                    lookup_batch_ids,
+                ).fetchall()
+            finally:
+                conn.close()
+    except sqlite3.Error as error:
+        st.error("Unable to load students for identity lookup.")
+        st.exception(error)
+
+    student_codes = [record["student_code"] for record in lookup_records]
+    identity_by_code = {
+        record["student_code"]: record for record in lookup_records
+    }
+    student_labels = {
+        record["student_code"]: f"{record['full_name']} — {record['email']}"
+        for record in lookup_records
+    }
 
     if not student_codes:
         if is_overall:
@@ -2718,14 +2835,15 @@ if active_view == "Identity Lookup":
             with st.container(border=True):
                 st.subheader("Request identity")
                 st.markdown(
-                    "<div class='section-note'>Choose a student code and the reason for this lookup. "
+                    "<div class='section-note'>Choose a student by name and email and the reason for this lookup. "
                     "Your username, the reason and the time are saved to the audit log.</div>",
                     unsafe_allow_html=True
                 )
 
                 selected_student = st.selectbox(
-                    "Student code",
-                    student_codes
+                    "Student",
+                    student_codes,
+                    format_func=lambda code: student_labels[code],
                 )
 
                 reason_code = st.selectbox(
@@ -2758,7 +2876,7 @@ if active_view == "Identity Lookup":
 
                         if student_record is None:
                             st.session_state.pop("identity_result", None)
-                            st.error("No identity record exists for this student code.")
+                            st.error("No identity record exists for this student.")
                         else:
                             current_timestamp = now_ist().strftime("%Y-%m-%d %H:%M:%S IST")
 
@@ -2785,10 +2903,6 @@ if active_view == "Identity Lookup":
 
                             st.session_state["identity_result"] = {
                                 "student_code": student_record["student_code"],
-                                "full_name": student_record["full_name"],
-                                "email": student_record["email"],
-                                "batch_id": student_record["batch_id"],
-                                "enrolled_on": student_record["enrolled_on"],
                                 "reason": reason_label(reason_code),
                                 "accessed_at": current_timestamp,
                             }
@@ -2805,17 +2919,17 @@ if active_view == "Identity Lookup":
                 result = st.session_state.get("identity_result")
 
                 if result and result["student_code"] in student_codes:
+                    identity = identity_by_code[result["student_code"]]
                     render_html(f"""
                     <div class="id-card-top">
-                        <div class="id-avatar">{esc(initials(result['full_name']))}</div>
+                        <div class="id-avatar">{esc(initials(identity['full_name']))}</div>
                         <div>
-                            <div class="id-name">{esc(result['full_name'])}</div>
-                            <div class="id-code">{esc(result['student_code'])}</div>
+                            <div class="id-name">{esc(identity['full_name'])}</div>
                         </div>
                     </div>
-                    <div class="id-row"><span>Batch</span><span>{esc(result['batch_id'])}</span></div>
-                    <div class="id-row"><span>Email</span><span class="id-email">{esc(result['email'])}</span></div>
-                    <div class="id-row"><span>Enrolled on</span><span>{esc(result['enrolled_on'])}</span></div>
+                    <div class="id-row"><span>Batch</span><span>{esc(identity['batch_id'])}</span></div>
+                    <div class="id-row"><span>Email</span><span class="id-email">{esc(identity['email'])}</span></div>
+                    <div class="id-row"><span>Enrolled on</span><span>{esc(identity['enrolled_on'])}</span></div>
                     <div class="id-row"><span>Reason for access</span><span>{esc(result['reason'])}</span></div>
                     <div class="id-row"><span>Logged at</span><span>{esc(result['accessed_at'])}</span></div>
                     """)
@@ -2823,7 +2937,7 @@ if active_view == "Identity Lookup":
                     render_html("""
                     <div class="empty-state">
                         <strong>No identity revealed yet</strong>
-                        Pick a student code and a reason, then select Look up identity.
+                        Pick a student by name and email and a reason, then select Look up identity.
                         The details appear here.
                     </div>
                     """)
@@ -2835,12 +2949,16 @@ if active_view == "Identity Lookup":
             recent_df = pd.read_sql_query(
                 """
                 SELECT
-                    accessed_at,
-                    student_code,
-                    reason_code
-                FROM identity_audit_log
-                WHERE admin_username = ?
-                ORDER BY id DESC
+                    l.accessed_at,
+                    l.student_code,
+                    s.full_name AS student_name,
+                    s.email,
+                    l.reason_code
+                FROM identity_audit_log AS l
+                LEFT JOIN students_identity AS s
+                    ON s.student_code = l.student_code
+                WHERE l.admin_username = ?
+                ORDER BY l.id DESC
                 LIMIT 5
                 """,
                 conn,
@@ -2865,6 +2983,8 @@ if active_view == "Identity Lookup":
                     column_config={
                         "accessed_at": st.column_config.TextColumn("Accessed at"),
                         "student_code": st.column_config.TextColumn("Student code"),
+                        "student_name": st.column_config.TextColumn("Student"),
+                        "email": st.column_config.TextColumn("Email"),
                         "reason_code": st.column_config.TextColumn("Reason"),
                     }
                 )

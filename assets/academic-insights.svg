@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" role="img" aria-labelledby="title description">
+  <title id="title">Academic insights for student success</title>
+  <desc id="description">An open book and graduation cap paired with a rising student progress chart.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7f8ff"/>
+      <stop offset="1" stop-color="#e4f6f2"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dceaf8"/>
+    </linearGradient>
+    <linearGradient id="chart" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#38b89f"/>
+      <stop offset="1" stop-color="#67a6f5"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="520" rx="28" fill="url(#sky)"/>
+  <circle cx="1020" cy="90" r="155" fill="#9adfd2" opacity=".22"/>
+  <circle cx="105" cy="470" r="150" fill="#a5b9f4" opacity=".16"/>
+
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="66" y="106" fill="#367d79" font-size="16" font-weight="700" letter-spacing="3">STUDENT INTELLIGENCE PORTAL</text>
+    <text x="66" y="184" fill="#1e3453" font-size="48" font-weight="700">Understand progress.</text>
+    <text x="66" y="242" fill="#1e3453" font-size="48" font-weight="700">Support potential.</text>
+    <text x="68" y="292" fill="#5b6d84" font-size="19">Academic signals become clearer when</text>
+    <text x="68" y="322" fill="#5b6d84" font-size="19">attendance, learning and engagement connect.</text>
+    <rect x="68" y="367" width="194" height="45" rx="22" fill="#deeee9"/>
+    <path d="M92 390l8 8 15-18" fill="none" stroke="#278a78" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="129" y="395" fill="#286a62" font-size="15" font-weight="700">INSIGHT FOR ACTION</text>
+  </g>
+
+  <g transform="translate(565 42)">
+    <ellipse cx="288" cy="424" rx="264" ry="25" fill="#b9c9d5" opacity=".45"/>
+
+    <g opacity=".95">
+      <rect x="352" y="168" width="48" height="175" rx="12" fill="#9cb8ee"/>
+      <rect x="418" y="121" width="48" height="222" rx="12" fill="#6ba6e9"/>
+      <rect x="484" y="79" width="48" height="264" rx="12" fill="url(#chart)"/>
+      <path d="M344 153l84-54 74-46 75-36" fill="none" stroke="#3859a8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M558 17h19v19" fill="none" stroke="#3859a8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="344" cy="153" r="8" fill="#3859a8"/>
+      <circle cx="428" cy="99" r="8" fill="#3859a8"/>
+      <circle cx="502" cy="53" r="8" fill="#3859a8"/>
+      <circle cx="577" cy="17" r="8" fill="#3859a8"/>
+    </g>
+
+    <path d="M38 281c75-31 152-31 229 0v133c-77-31-154-31-229 0z" fill="url(#page)" stroke="#6684ae" stroke-width="4"/>
+    <path d="M267 281c77-31 154-31 229 0v133c-77-31-154-31-229 0z" fill="url(#page)" stroke="#6684ae" stroke-width="4"/>
+    <path d="M267 282v132" stroke="#6684ae" stroke-width="5"/>
+    <path d="M66 310c49-15 101-14 148 2M66 339c49-15 101-14 148 2M66 368c49-15 101-14 148 2" fill="none" stroke="#9bb0ce" stroke-width="5" stroke-linecap="round"/>
+    <path d="M318 312c48-14 99-15 147 0M318 341c48-14 99-15 147 0M318 370c48-14 99-15 147 0" fill="none" stroke="#9bb0ce" stroke-width="5" stroke-linecap="round"/>
+    <path d="M35 414c79-29 156-29 232 0 78-29 155-29 232 0l-14 29c-71-25-143-24-218 4-75-28-147-29-218-4z" fill="#57739c"/>
+
+    <g transform="translate(192 101)">
+      <path d="M0 39l101-38 103 38-103 40z" fill="#294674"/>
+      <path d="M32 52v40c42 29 94 29 137 0V52l-68 26z" fill="#4770a9"/>
+      <path d="M204 39v50" stroke="#294674" stroke-width="7" stroke-linecap="round"/>
+      <circle cx="204" cy="96" r="10" fill="#efb95f"/>
+      <path d="M201 91h6v25c-3 8-7 8-10 0z" fill="#efb95f"/>
+    </g>
+
+    <circle cx="523" cy="274" r="13" fill="#f3bd56"/>
+    <path d="M523 251v-17M523 314v-17M500 274h-17M563 274h-17M507 258l-12-12M551 302l-12-12M539 258l12-12M495 302l12-12" stroke="#f3bd56" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

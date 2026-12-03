@@ -1,6 +1,6 @@
 # Student Intelligence Portal
 
-![Student risk analytics dashboard](assets/student-risk-dashboard.svg)
+![Illustration of an open book, graduation cap, and rising student analytics chart](assets/academic-insights.svg)
 
 An academic support portal for reviewing student risk indicators across batches, looking up student identities for approved purposes, and auditing identity access.
 

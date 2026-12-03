@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" role="img" aria-labelledby="title description">
+  <title id="title">Student risk analytics</title>
+  <desc id="description">A dashboard illustration with student support metrics, batch trends, and a risk distribution chart.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1324"/>
+      <stop offset="1" stop-color="#183b69"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#55d6be"/>
+      <stop offset="1" stop-color="#66a9ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="520" rx="28" fill="url(#background)"/>
+  <circle cx="1075" cy="72" r="155" fill="#4a8fe7" opacity=".12"/>
+  <circle cx="160" cy="470" r="200" fill="#55d6be" opacity=".08"/>
+
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="64" y="106" fill="#9ecbff" font-size="17" font-weight="700" letter-spacing="3">STUDENT INTELLIGENCE PORTAL</text>
+    <text x="64" y="166" fill="#ffffff" font-size="43" font-weight="700">See risk sooner.</text>
+    <text x="64" y="216" fill="#ffffff" font-size="43" font-weight="700">Support students better.</text>
+    <text x="66" y="259" fill="#c6d5e8" font-size="19">Attendance, assessment and engagement insights</text>
+    <text x="66" y="288" fill="#c6d5e8" font-size="19">to help educators focus timely support.</text>
+
+    <rect x="64" y="337" width="160" height="45" rx="22" fill="#1b3658" stroke="#39638f"/>
+    <circle cx="88" cy="359" r="6" fill="#ff7885"/>
+    <text x="105" y="365" fill="#eaf2ff" font-size="15" font-weight="600">Risk analytics</text>
+    <rect x="236" y="337" width="171" height="45" rx="22" fill="#1b3658" stroke="#39638f"/>
+    <circle cx="260" cy="359" r="6" fill="#55d6be"/>
+    <text x="277" y="365" fill="#eaf2ff" font-size="15" font-weight="600">Student support</text>
+  </g>
+
+  <g transform="translate(505 62)">
+    <rect width="625" height="390" rx="20" fill="#f7faff"/>
+    <rect width="625" height="54" rx="20" fill="#ffffff"/>
+    <path d="M0 34h625v20H0z" fill="#ffffff"/>
+    <circle cx="28" cy="27" r="6" fill="#ff7885"/>
+    <circle cx="50" cy="27" r="6" fill="#ffc857"/>
+    <circle cx="72" cy="27" r="6" fill="#55d6be"/>
+    <text x="104" y="33" fill="#25364b" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700">RISK ANALYTICS</text>
+
+    <g font-family="Segoe UI, Arial, sans-serif">
+      <rect x="24" y="76" width="177" height="81" rx="12" fill="#fff0f1"/>
+      <text x="42" y="105" fill="#7b8798" font-size="12">HIGH RISK</text>
+      <text x="42" y="139" fill="#c34656" font-size="30" font-weight="700">15</text>
+      <text x="72" y="139" fill="#7b8798" font-size="12">students</text>
+
+      <rect x="218" y="76" width="177" height="81" rx="12" fill="#fff7e6"/>
+      <text x="236" y="105" fill="#7b8798" font-size="12">MEDIUM RISK</text>
+      <text x="236" y="139" fill="#b8790e" font-size="30" font-weight="700">20</text>
+      <text x="266" y="139" fill="#7b8798" font-size="12">students</text>
+
+      <rect x="412" y="76" width="189" height="81" rx="12" fill="#e9f8f4"/>
+      <text x="430" y="105" fill="#7b8798" font-size="12">LOW RISK</text>
+      <text x="430" y="139" fill="#16816f" font-size="30" font-weight="700">28</text>
+      <text x="460" y="139" fill="#7b8798" font-size="12">students</text>
+
+      <rect x="24" y="176" width="350" height="184" rx="12" fill="#ffffff" stroke="#e4ebf3"/>
+      <text x="44" y="204" fill="#25364b" font-size="14" font-weight="700">Batch risk trends</text>
+      <path d="M52 321H345M52 281H345M52 241H345" stroke="#edf1f6" stroke-width="1"/>
+      <path d="M58 303 C100 291 115 308 151 270 S211 287 245 244 S300 263 337 222" fill="none" stroke="url(#accent)" stroke-width="5" stroke-linecap="round"/>
+      <g fill="#4faed0">
+        <circle cx="58" cy="303" r="5"/><circle cx="151" cy="270" r="5"/>
+        <circle cx="245" cy="244" r="5"/><circle cx="337" cy="222" r="5"/>
+      </g>
+      <text x="54" y="345" fill="#8290a2" font-size="10">BATCH 03</text>
+      <text x="143" y="345" fill="#8290a2" font-size="10">BATCH 04</text>
+      <text x="238" y="345" fill="#8290a2" font-size="10">BATCH 05</text>
+
+      <rect x="391" y="176" width="210" height="184" rx="12" fill="#ffffff" stroke="#e4ebf3"/>
+      <text x="411" y="204" fill="#25364b" font-size="14" font-weight="700">Support focus</text>
+      <circle cx="496" cy="270" r="43" fill="none" stroke="#e7edf5" stroke-width="12"/>
+      <circle cx="496" cy="270" r="43" fill="none" stroke="#ef7180" stroke-width="12" stroke-dasharray="112 270" stroke-linecap="round" transform="rotate(-90 496 270)"/>
+      <text x="474" y="275" fill="#25364b" font-size="21" font-weight="700">24%</text>
+      <text x="432" y="337" fill="#7b8798" font-size="11">Need timely follow-up</text>
+    </g>
+  </g>
+</svg>

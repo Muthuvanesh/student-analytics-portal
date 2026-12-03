@@ -1,112 +1,73 @@
-# 🎓 Student Analytics Portal
+# Student Intelligence Portal
 
-A comprehensive, data-driven web application designed to monitor student performance, track attendance and engagement metrics, and identify at-risk students early through an automated risk assessment engine.
+![Student risk analytics dashboard](assets/student-risk-dashboard.svg)
 
----
+An academic support portal for reviewing student risk indicators across batches, looking up student identities for approved purposes, and auditing identity access.
 
-## 📋 Overview
+## Features
 
-The **Student Analytics Portal** provides administrators and educators with actionable insights into student academic progress. By combining assessment scores, attendance records, and classroom engagement data, the platform calculates individual student risk profiles and visualizes key academic trends through an interactive dashboard.
+- **Risk analytics:** View cohort and all-batch summaries, risk bands, student scores, and trends.
+- **Student support view:** Filter and review students who may need follow-up.
+- **Identity lookup:** Reveal a student's identity for a selected reason; lookups are recorded in the audit log.
+- **Moderator controls:** Review administrator access requests and approve, reject, block, or unblock accounts.
+- **Data API:** FastAPI endpoints support batch CSV uploads, risk queries, and audited identity lookups.
+- **SQLite storage:** Keeps student identity, weekly metrics, account, and audit records in a local database.
 
----
+The dashboard uses stable synthetic risk scores for its demo roster. The API also exposes metric-based risk calculations. Treat risk indicators as decision support, not as a substitute for human review.
 
-## ✨ Key Features
+## Project layout
 
-* **Interactive Dashboard (`app.py`):** Built with Streamlit to deliver real-time analytics, visual charts, and filterable student performance views.
-* **Automated Risk Engine (`app/risk_engine.py`):** Evaluates student metrics across attendance, assessments, and engagement to flag at-risk students for timely intervention.
-* **Core Backend & Data Models (`app/main.py`, `app/models.py`):** Structured business logic and database schema definitions for handling student records cleanly.
-* **Persistent SQLite Storage (`data/academy.db`):** Lightweight relational database storing student identities, metrics, and administrative credentials.
-* **CSV Data Ingestion (`data/*.csv`):** Supports batch importing and testing via structured sample datasets for assessments, attendance, engagement, and student identities.
-* **Admin & Security Utilities (`setup_admins.py`, `make_secrets.py`, `view_db.py`):** Command-line helper scripts to initialize administrator accounts, generate Streamlit secrets, and inspect database tables.
+| Path | Purpose |
+| --- | --- |
+| `app.py` | Streamlit portal and dashboard |
+| `app/risk_engine.py` | Database setup and risk scoring |
+| `app/main.py` | FastAPI application and data endpoints |
+| `app/models.py` | API database models and connection |
+| `data/` | Sample CSV datasets |
+| `assets/` | Portal and documentation images |
+| `tests/test_risk_engine.py` | Risk engine tests |
 
----
+The Streamlit app uses `academy.db` in the project root by default. It can be directed to another database with `ACADEMY_DB_PATH`.
 
-## 📁 Project Structure
+## Run locally
 
-```text
-student-analytics-portal-main/
-├── .streamlit/
-│   └── config.toml               # Streamlit UI theme and server configuration
-├── app/
-│   ├── __init__.py               # Package initializer
-│   ├── main.py                   # Core application logic and data processing
-│   ├── models.py                 # Database and domain data models
-│   └── risk_engine.py            # Student risk scoring and classification engine
-├── assets/
-│   └── library-background.jpg    # UI background asset
-├── data/
-│   ├── academy.db                # SQLite database
-│   ├── sample_assessment.csv     # Sample student exam/assignment scores
-│   ├── sample_attendance.csv     # Sample attendance logs
-│   ├── sample_engagement.csv     # Sample participation/engagement metrics
-│   └── students_identity.csv     # Sample student roster and demographic info
-├── app.py                        # Main Streamlit frontend application
-├── index.html                    # Custom HTML template / landing page component
-├── make_secrets.py               # Utility script to generate .streamlit/secrets.toml
-├── requirements.txt              # Python dependencies
-├── setup_admins.py               # Script to configure admin user accounts
-├── view_db.py                    # CLI utility to inspect academy.db contents
-└── .gitignore                    # Git ignore rules
+Use Python 3.9 or newer. From the project root, install the declared dependencies and Streamlit:
+
+```powershell
+python -m pip install -r requirements.txt streamlit
 ```
 
----
+Start the portal:
 
-## 🚀 Getting Started
-
-### 1. Prerequisites
-* **Python 3.9+** installed on your system.
-* `pip` package manager.
-
-### 2. Installation
-Clone or extract the project folder, navigate into the root directory, and install the required dependencies:
-
-```bash
-cd student-analytics-portal-main
-pip install -r requirements.txt
+```powershell
+python -m streamlit run app.py
 ```
 
-### 3. Initial Configuration
-Run the setup utilities to prepare your local secrets and administrator accounts:
+Open the local URL printed by Streamlit (usually `http://localhost:8501`).
 
-```bash
-# Generate Streamlit secrets configuration
-python make_secrets.py
+To run the optional API in a separate terminal:
 
-# Initialize administrator credentials in the database
-python setup_admins.py
+```powershell
+python -m uvicorn app.main:app --reload
 ```
 
-### 4. Running the Application
-Launch the Streamlit dashboard locally:
+The API listens at `http://127.0.0.1:8000` by default. Configure `RISK_API_KEY` in the environment before using API endpoints; do not use the development fallback key in a deployed environment.
 
-```bash
-streamlit run app.py
-```
+## CSV formats
 
-Once running, open your browser and navigate to `http://localhost:8501`.
+Student codes must be unique and consistent across the identity and weekly metric files.
 
----
+| Dataset | Required columns |
+| --- | --- |
+| Student identities | `student_code`, `full_name`, `batch_id`, `enrolled_on` |
+| Attendance | `student_code`, `week_no`, `sessions_attended`, `sessions_held` |
+| Assessments | `student_code`, `week_no`, `assignment_score`, `quiz_score` |
+| Engagement | `student_code`, `week_no`, `forum_posts`, `late_submissions` |
 
-## 🛠️ Utility Scripts
+The API's batch-upload endpoint reads the matching CSV from `data/` and requires an API key in the `x-api-key` header.
 
-| Script | Purpose |
-| :--- | :--- |
-| `python setup_admins.py` | Creates or resets default administrator login credentials in `academy.db`. |
-| `python make_secrets.py` | Generates required secret keys/credentials for Streamlit authentication. |
-| `python view_db.py` | Prints a quick summary of tables and records stored in `data/academy.db`. |
+## Data and security
 
----
-
-## 📊 Sample Data Format
-
-The `data/` directory includes sample CSV files ready for testing or bulk uploads:
-* **`students_identity.csv`**: Student IDs, names, cohorts, and enrollment details.
-* **`sample_assessment.csv`**: Quiz, midterm, and assignment grades.
-* **`sample_attendance.csv`**: Daily/weekly attendance percentages and absence counts.
-* **`sample_engagement.csv`**: LMS activity, participation scores, and submission timeliness.
-
----
-
-## 🔒 Security & Git Hygiene
-
-* Ensure `.streamlit/secrets.toml`, local database backups, and temporary tunnel binaries (such as `cloudflared.exe`) are listed in `.gitignore` before pushing changes to version control.
+- Sample data is for demonstration. Use only student data you are authorized to process.
+- Do not commit real student personal information, `.env` files, secrets, or local database files to a public repository.
+- Set a unique API key and configure authentication and HTTPS before exposing the API or portal beyond a trusted local environment.

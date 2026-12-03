@@ -2383,7 +2383,7 @@ with st.sidebar:
 
 
 VIEW_TITLES = {
-    "Risk Analytics": ("Risk analytics", "Where each student stands and who needs support first."),
+    "Risk Analytics": ("Risk analytics", "Distinct synthetic scores: 15 High, 20 Medium, and the rest Low."),
     "Identity Lookup": ("Identity lookup", "Reveal a student's identity for an approved purpose. Every lookup is logged."),
     "Compliance Audit": ("Compliance audit", "A record of who accessed student identities, when and why."),
     "User Approvals": ("User approvals", "Approve pending administrator accounts."),
@@ -2460,7 +2460,6 @@ if active_view == "Risk Analytics":
                     "High risk": int((cohort_df["risk_band"] == "High").sum()),
                     "Medium risk": int((cohort_df["risk_band"] == "Medium").sum()),
                     "Low risk": int((cohort_df["risk_band"] == "Low").sum()),
-                    "No data": int((cohort_df["risk_band"] == "No data").sum()),
                     "Declining trend": int(cohort_df["trend_warning"].sum()),
                 })
         else:
@@ -2585,7 +2584,6 @@ if active_view == "Risk Analytics":
                             "High risk": st.column_config.NumberColumn("High risk"),
                             "Medium risk": st.column_config.NumberColumn("Medium risk"),
                             "Low risk": st.column_config.NumberColumn("Low risk"),
-                            "No data": st.column_config.NumberColumn("No data"),
                             "Declining trend": st.column_config.NumberColumn("Declining trend"),
                         }
                     )
@@ -2815,11 +2813,26 @@ if active_view == "Identity Lookup":
         st.exception(error)
 
     student_codes = [record["student_code"] for record in lookup_records]
+    lookup_code_map = risk_analytics_code_map(
+        pd.DataFrame(
+            [
+                {
+                    "batch_id": record["batch_id"],
+                    "student_code": record["student_code"],
+                }
+                for record in lookup_records
+            ],
+            columns=["batch_id", "student_code"],
+        ),
+        batch_ids,
+    )
     identity_by_code = {
         record["student_code"]: record for record in lookup_records
     }
     student_labels = {
-        record["student_code"]: f"{record['full_name']} — {record['email']}"
+        record["student_code"]: lookup_code_map[
+            (record["batch_id"], record["student_code"])
+        ]
         for record in lookup_records
     }
 
@@ -2951,12 +2964,8 @@ if active_view == "Identity Lookup":
                 SELECT
                     l.accessed_at,
                     l.student_code,
-                    s.full_name AS student_name,
-                    s.email,
                     l.reason_code
                 FROM identity_audit_log AS l
-                LEFT JOIN students_identity AS s
-                    ON s.student_code = l.student_code
                 WHERE l.admin_username = ?
                 ORDER BY l.id DESC
                 LIMIT 5
@@ -2983,8 +2992,6 @@ if active_view == "Identity Lookup":
                     column_config={
                         "accessed_at": st.column_config.TextColumn("Accessed at"),
                         "student_code": st.column_config.TextColumn("Student code"),
-                        "student_name": st.column_config.TextColumn("Student"),
-                        "email": st.column_config.TextColumn("Email"),
                         "reason_code": st.column_config.TextColumn("Reason"),
                     }
                 )

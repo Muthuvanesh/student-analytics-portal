@@ -1574,7 +1574,7 @@ section[data-testid="stMain"] .block-container,
     max-width: 260px;
 }
 
-[data-testid="stSidebar"][data-collapsed="true"] {
+[data-testid="stSidebar"][aria-expanded="false"] {
     width: 0 !important;
     min-width: 0 !important;
     max-width: 0 !important;

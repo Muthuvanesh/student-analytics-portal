@@ -7,6 +7,7 @@ import hmac
 import os
 import secrets
 import smtplib
+import time
 from email.message import EmailMessage
 from email.utils import formataddr
 
@@ -1008,6 +1009,10 @@ st.session_state.setdefault("registration_success", False)
 st.session_state.setdefault("auth_token", None)
 st.session_state.setdefault("account_menu_open", False)
 st.session_state.setdefault("reset_email", "")
+st.session_state.setdefault("reset_email_resend_deadline", 0.0)
+st.session_state.setdefault("reset_email_feedback", "")
+st.session_state.setdefault("reset_email_feedback_is_error", False)
+st.session_state.setdefault("reset_email_feedback_address", "")
 st.session_state.setdefault("clear_signup_passwords", False)
 st.session_state.setdefault("signup_password_error", "")
 
@@ -1020,6 +1025,48 @@ def clear_registration_passwords(message):
     st.session_state["clear_signup_passwords"] = True
     st.session_state["signup_password_error"] = message
     st.rerun()
+
+
+@st.fragment(run_every="1s")
+def render_password_reset_request(email):
+    remaining = max(
+        0,
+        int(st.session_state["reset_email_resend_deadline"] - time.monotonic() + 0.999),
+    )
+    button_label = (
+        f"Resend code in {remaining}s"
+        if remaining
+        else "Send code again"
+        if st.session_state["reset_email"]
+        else "Send reset code"
+    )
+
+    if st.button(
+        button_label,
+        use_container_width=True,
+        type="primary",
+        disabled=remaining > 0 or not email.strip(),
+        key="send_password_reset_code",
+    ):
+        success, message = request_password_reset(email)
+        st.session_state["reset_email_feedback"] = message
+        st.session_state["reset_email_feedback_is_error"] = not success
+        st.session_state["reset_email_feedback_address"] = email.strip().lower()
+        if success:
+            st.session_state["reset_email"] = email.strip().lower()
+            st.session_state["reset_email_resend_deadline"] = (
+                time.monotonic() + 30
+            )
+        st.rerun()
+
+    if (
+        st.session_state["reset_email_feedback"]
+        and st.session_state["reset_email_feedback_address"] == email.strip().lower()
+    ):
+        if st.session_state["reset_email_feedback_is_error"]:
+            st.error(st.session_state["reset_email_feedback"])
+        else:
+            st.success(st.session_state["reset_email_feedback"])
 
 
 # =====================================================
@@ -1259,13 +1306,7 @@ if not st.session_state["logged_in"]:
                 key="reset_email_input"
             )
 
-            if st.button("Send reset code", use_container_width=True, type="primary"):
-                success, message = request_password_reset(reset_email)
-                if success:
-                    st.session_state["reset_email"] = reset_email.strip().lower()
-                    st.success(message)
-                else:
-                    st.error(message)
+            render_password_reset_request(reset_email)
 
             if st.session_state["reset_email"]:
                 with st.form("reset_password_form"):
@@ -1300,6 +1341,9 @@ if not st.session_state["logged_in"]:
                         )
                         if success:
                             st.session_state["reset_email"] = ""
+                            st.session_state["reset_email_resend_deadline"] = 0.0
+                            st.session_state["reset_email_feedback"] = ""
+                            st.session_state["reset_email_feedback_address"] = ""
                             st.session_state["auth_page"] = "Sign In"
                             st.success(message)
                             st.rerun()

@@ -10,6 +10,7 @@ import smtplib
 import time
 from email.message import EmailMessage
 from email.utils import formataddr
+from dotenv import load_dotenv
 
 
 from pathlib import Path
@@ -17,7 +18,15 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
+from app.notifications import (
+    compute_metric_batch_risks,
+    ensure_workflow_tables,
+    process_risk_alerts,
+)
 from app.risk_engine import compute_batch_risk_scores
+
+
+load_dotenv()
 
 
 # =====================================================
@@ -502,6 +511,12 @@ def initialize_database():
                 "ALTER TABLE admin_users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'Approved'"
             )
 
+        conn.execute(
+            "UPDATE admin_users SET role = 'Admin' "
+            "WHERE lower(trim(role)) = 'super admin'"
+        )
+
+        ensure_workflow_tables(conn)
 
         conn.commit()
 
@@ -579,12 +594,15 @@ def register_new_user(
     username,
     password,
     full_name,
-    email
+    email,
+    requested_role="Admin",
 ):
     clean_user = username.strip()
     clean_full_name = full_name.strip()
     clean_email = email.strip()
 
+    if requested_role not in {"Admin", "Counselor"}:
+        return False, "Choose a valid account type."
 
     if not clean_user or not password:
         return False, "Username and password cannot be empty."
@@ -644,20 +662,24 @@ def register_new_user(
                     role,
                     approval_status
                 )
-            VALUES (?, ?, ?, ?, ?, 'Admin', 'Pending')
+            VALUES (?, ?, ?, ?, ?, ?, 'Pending')
             """,
             (
                 clean_user,
                 password_hash,
                 salt_hex,
                 clean_full_name,
-                clean_email
+                clean_email,
+                requested_role,
             )
         )
 
 
         conn.commit()
-        return True, "Administrator access requested. A moderator must approve it before you can sign in."
+        return (
+            True,
+            f"{requested_role} access requested. A moderator must approve it before you can sign in.",
+        )
 
     except sqlite3.IntegrityError:
         return False, f"Username '{clean_user}' is already taken."
@@ -1090,7 +1112,7 @@ if not st.session_state["logged_in"] and not st.session_state["auth_token"]:
         if (
             restored_user
             and restored_user["approval_status"] == "Approved"
-            and restored_user["role"] in ["Admin", "Super Admin", "Moderator"]
+            and restored_user["role"] in ["Admin", "Moderator", "Counselor"]
         ):
             st.session_state["logged_in"] = True
             st.session_state["admin_username"] = restored_username
@@ -1188,7 +1210,7 @@ if not st.session_state["logged_in"]:
             login_header_title = "Reset password"
             login_header_description = "Use the verification code sent to your email"
         elif st.session_state["auth_page"] != "Sign In":
-            login_header_title = "Request administrator access"
+            login_header_title = "Request account access"
             login_header_description = "A moderator must approve your account"
 
         raw_header_html = f"""
@@ -1388,6 +1410,14 @@ if not st.session_state["logged_in"]:
                     key="signup_email"
                 )
 
+                requested_role = st.selectbox(
+                    "Account type",
+                    ["Admin", "Counselor"],
+                    format_func=lambda role: (
+                        "Administrator" if role == "Admin" else "Counselor"
+                    ),
+                    key="signup_role",
+                )
 
                 col_pass, col_confirm = st.columns(2)
 
@@ -1411,7 +1441,8 @@ if not st.session_state["logged_in"]:
 
 
                 st.info(
-                    "New accounts request administrator access and cannot sign in until a moderator approves them."
+                    "A moderator must approve your request before you can sign in. "
+                    "Counselors can access follow-up records and shared decision summaries."
                 )
 
 
@@ -1438,7 +1469,7 @@ if not st.session_state["logged_in"]:
 
 
                 submit_signup = st.form_submit_button(
-                    "Request administrator access",
+                    "Submit access request",
                     use_container_width=True
                 )
 
@@ -1475,7 +1506,8 @@ if not st.session_state["logged_in"]:
                             new_username,
                             new_password,
                             full_name,
-                            email
+                            email,
+                            requested_role,
                         )
 
 
@@ -1516,10 +1548,12 @@ current_username = st.session_state["admin_username"]
 current_account = get_user_account(current_username) if current_username else None
 current_role = current_account["role"] if current_account else None
 
-ADMIN_ROLES = {"Admin", "Super Admin"}
+ADMIN_ROLES = {"Admin"}
 MODERATOR_ROLES = {"Moderator"}
-FULL_ACCESS_ROLES = ADMIN_ROLES | MODERATOR_ROLES
+COUNSELOR_ROLES = {"Counselor"}
+FULL_ACCESS_ROLES = ADMIN_ROLES | MODERATOR_ROLES | COUNSELOR_ROLES
 APPROVER_ROLES = MODERATOR_ROLES
+FOLLOWUP_ROLES = MODERATOR_ROLES | COUNSELOR_ROLES
 
 if (
     not current_username
@@ -2253,11 +2287,13 @@ def initials(name):
 @st.cache_data(ttl=60, show_spinner="Loading cohort data...")
 def load_cohort(batch, db_path):
     results = compute_batch_risk_scores(batch, db_path=db_path)
+    metric_students = compute_metric_batch_risks(batch, db_path)
+    alert_summary = process_risk_alerts(batch, metric_students, db_path)
     students = [
         {**student, "batch_id": batch}
         for student in results.get("students", [])
     ]
-    return students, now_ist().strftime("%d %b %Y, %H:%M IST")
+    return students, now_ist().strftime("%d %b %Y, %H:%M IST"), alert_summary
 
 
 def risk_analytics_code_map(df, batch_order):
@@ -2342,6 +2378,8 @@ portal_label = (
     "Administration portal"
     if current_role in ADMIN_ROLES
     else "Moderator portal"
+    if current_role in MODERATOR_ROLES
+    else "Counselor portal"
 )
 
 render_html(f"""
@@ -2361,6 +2399,7 @@ NAV_LABELS = {
     "Risk Analytics": "Risk Analytics",
     "Identity Lookup": "Identity Lookup",
     "Compliance Audit": "Compliance Audit",
+    "Counselor Follow-up": "Counselor Follow-up",
     "User Approvals": "User Approvals",
 }
 ALL_BATCHES = "All batches"
@@ -2373,6 +2412,7 @@ moderator_views = [
     "Risk Analytics",
     "Identity Lookup",
     "Compliance Audit",
+    "Counselor Follow-up",
     "User Approvals",
 ]
 available_views = (
@@ -2380,7 +2420,7 @@ available_views = (
     if current_role in MODERATOR_ROLES
     else admin_views
     if current_role in ADMIN_ROLES
-    else ["Risk Analytics", "User Approvals"]
+    else ["Counselor Follow-up", "Compliance Audit"]
 )
 
 active_view = st.sidebar.radio(
@@ -2393,6 +2433,9 @@ active_view = st.sidebar.radio(
 
 if active_view == "User Approvals" and current_role not in APPROVER_ROLES:
     st.error("Your role does not have permission to approve account requests.")
+    st.stop()
+if active_view == "Counselor Follow-up" and current_role not in FOLLOWUP_ROLES:
+    st.error("Your role does not have permission to access counselor follow-up records.")
     st.stop()
 
 batch_ids = get_batch_ids()
@@ -2427,10 +2470,11 @@ with st.sidebar:
 
 
 VIEW_TITLES = {
-    "Risk Analytics": ("Risk analytics", "Distinct synthetic scores: 15 High, 20 Medium, and the rest Low."),
+    "Risk Analytics": ("Risk analytics", "Distinct synthetic demo scores; automated alerts use metric-based scores."),
     "Identity Lookup": ("Identity lookup", "Reveal a student's identity for an approved purpose. Every lookup is logged."),
-    "Compliance Audit": ("Compliance audit", "A record of who accessed student identities, when and why."),
-    "User Approvals": ("User approvals", "Approve pending administrator accounts."),
+    "Compliance Audit": ("Compliance audit", "Review identity access and shared student-support decisions."),
+    "Counselor Follow-up": ("Counselor follow-up", "Counselors and Moderators choose and record student-support actions."),
+    "User Approvals": ("User approvals", "Review and manage Admin and Counselor access."),
 }
 page_title, page_subtitle = VIEW_TITLES[active_view]
 cohort_label = "Overall" if is_overall else f"Cohort {batch_id}"
@@ -2486,13 +2530,17 @@ with header_right:
 if active_view == "Risk Analytics":
     try:
         batch_breakdown = []
+        alert_summaries = []
         if is_overall:
             students = []
             loaded_at = now_ist().strftime("%d %b %Y, %H:%M IST")
 
             for cohort_id in batch_ids:
-                cohort_students, loaded_at = load_cohort(cohort_id, str(DB_PATH))
+                cohort_students, loaded_at, alert_summary = load_cohort(
+                    cohort_id, str(DB_PATH)
+                )
                 students.extend(cohort_students)
+                alert_summaries.append(alert_summary)
                 cohort_df = pd.DataFrame(
                     cohort_students,
                     columns=["risk_band", "trend_warning"]
@@ -2507,7 +2555,22 @@ if active_view == "Risk Analytics":
                     "Declining trend": int(cohort_df["trend_warning"].sum()),
                 })
         else:
-            students, loaded_at = load_cohort(batch_id, str(DB_PATH))
+            students, loaded_at, alert_summary = load_cohort(batch_id, str(DB_PATH))
+            alert_summaries.append(alert_summary)
+
+        sent_alerts = sum(summary["sent"] for summary in alert_summaries)
+        alert_failures = [
+            failure
+            for summary in alert_summaries
+            for failure in summary["failures"]
+        ]
+        if sent_alerts:
+            st.success(f"Sent {sent_alerts} high-risk alert notification(s).")
+        if alert_failures:
+            st.warning(
+                f"{len(alert_failures)} high-risk alert notification(s) need attention. "
+                "Configure SMTP/Slack delivery or check the application logs."
+            )
 
         if not students:
             if is_overall:
@@ -3046,7 +3109,7 @@ if active_view == "Identity Lookup":
 # =====================================================
 
 
-if active_view == "Compliance Audit":
+if active_view == "Compliance Audit" and current_role not in COUNSELOR_ROLES:
     conn = get_db_connection()
 
     try:
@@ -3179,24 +3242,112 @@ if active_view == "Compliance Audit":
         conn.close()
 
 
+if active_view == "Compliance Audit":
+    st.subheader("Counselor and Moderator decisions")
+    st.caption(
+        "Shared decision summary: student, support action, outcome, author, and time. "
+        "Private follow-up notes are not shown here."
+    )
+
+    conn = get_db_connection()
+    try:
+        ensure_workflow_tables(conn)
+        conn.commit()
+
+        decision_query = """
+            SELECT
+                i.batch_id,
+                f.student_code,
+                f.counselor_username AS recorded_by,
+                COALESCE(
+                    NULLIF(TRIM(f.action_taken), ''),
+                    'Not recorded'
+                ) AS action_taken,
+                f.outcome,
+                f.created_at
+            FROM counselor_followups AS f
+            JOIN students_identity AS i
+                ON i.student_code = f.student_code
+        """
+        decision_params = ()
+        if not is_overall:
+            decision_query += " WHERE i.batch_id = ?"
+            decision_params = (batch_id,)
+        decision_query += " ORDER BY f.id DESC"
+
+        decision_df = pd.read_sql_query(
+            decision_query,
+            conn,
+            params=decision_params,
+        )
+    except (sqlite3.Error, pd.errors.DatabaseError) as exc:
+        decision_df = None
+        st.error(f"Unable to load counselor decision records: {exc}")
+    finally:
+        conn.close()
+
+    if decision_df is not None:
+        if decision_df.empty:
+            st.info("No counselor or moderator decisions have been recorded yet.")
+        else:
+            decision_search = st.text_input(
+                "Search decisions",
+                placeholder="Student code or support action",
+                key="decision_audit_search",
+            )
+            decision_view = decision_df
+            if decision_search.strip():
+                query = decision_search.strip()
+                matches_student = decision_view["student_code"].astype(str).str.contains(
+                    query, case=False, na=False, regex=False
+                )
+                matches_action = decision_view["action_taken"].astype(str).str.contains(
+                    query, case=False, na=False, regex=False
+                )
+                decision_view = decision_view[matches_student | matches_action]
+
+            if decision_view.empty:
+                st.info("No decision records match this search.")
+            else:
+                st.dataframe(
+                    decision_view,
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config={
+                        "batch_id": st.column_config.TextColumn("Batch"),
+                        "student_code": st.column_config.TextColumn("Student code"),
+                        "recorded_by": st.column_config.TextColumn("Recorded by"),
+                        "action_taken": st.column_config.TextColumn(
+                            "Support action",
+                            width="large",
+                        ),
+                        "outcome": st.column_config.TextColumn("Outcome"),
+                        "created_at": st.column_config.TextColumn("Recorded at"),
+                    },
+                )
+                st.caption(
+                    f"Showing {len(decision_view)} of {len(decision_df)} decisions"
+                )
+
+
 # =====================================================
 # 17. USER APPROVALS
 # =====================================================
 
 
 if active_view == "User Approvals":
-    st.subheader("Administrator account management")
+    st.subheader("Account management")
     st.caption(
-        "Moderators can approve, reject, block, and unblock administrator accounts."
+        "Moderators can approve account requests and block or unblock Admin and Counselor accounts."
     )
 
     conn = get_db_connection()
     try:
-        managed_admin_rows = conn.execute(
+        managed_account_rows = conn.execute(
             """
             SELECT username, full_name, email, role, approval_status, created_at
             FROM admin_users
-            WHERE role = 'Admin'
+            WHERE role IN ('Admin', 'Counselor')
             ORDER BY
                 CASE approval_status
                     WHEN 'Pending' THEN 1
@@ -3209,32 +3360,33 @@ if active_view == "User Approvals":
             """
         ).fetchall()
     except sqlite3.Error:
-        managed_admin_rows = None
-        st.error("Unable to load administrator accounts.")
+        managed_account_rows = None
+        st.error("Unable to load accounts.")
     finally:
         conn.close()
 
-    if managed_admin_rows is None:
+    if managed_account_rows is None:
         st.stop()
 
-    if managed_admin_rows:
+    if managed_account_rows:
         managed_df = pd.DataFrame(
             [
                 {
                     "Username": row["username"],
                     "Full name": row["full_name"] or "",
                     "Email": row["email"] or "",
+                    "Role": row["role"],
                     "Status": row["approval_status"],
                     "Created": row["created_at"],
                 }
-                for row in managed_admin_rows
+                for row in managed_account_rows
             ]
         )
         st.dataframe(managed_df, use_container_width=True, hide_index=True)
 
         manageable_statuses = {"Approved", "Blocked"}
         manageable_rows = [
-            row for row in managed_admin_rows
+            row for row in managed_account_rows
             if row["approval_status"] in manageable_statuses
         ]
 
@@ -3244,21 +3396,25 @@ if active_view == "User Approvals":
                 for row in manageable_rows
             }
             managed_username = st.selectbox(
-                "Administrator account",
+                "Staff account",
                 list(manageable_by_username),
                 format_func=lambda username: (
                     f"{manageable_by_username[username]['full_name'] or username} "
-                    f"({username}) - {manageable_by_username[username]['approval_status']}"
+                    f"({username}) · {manageable_by_username[username]['role']} - "
+                    f"{manageable_by_username[username]['approval_status']}"
                 ),
-                key="managed_admin_account"
+                key="managed_staff_account"
             )
-            managed_status = manageable_by_username[managed_username]["approval_status"]
+            managed_account = manageable_by_username[managed_username]
+            managed_status = managed_account["approval_status"]
+            managed_role = managed_account["role"]
+            managed_role_label = "administrator" if managed_role == "Admin" else "counselor"
 
             if managed_status == "Approved":
                 if st.button(
-                    "Block administrator",
+                    f"Block {managed_role_label}",
                     use_container_width=True,
-                    key="block_administrator"
+                    key="block_staff_account"
                 ):
                     conn = get_db_connection()
                     try:
@@ -3266,27 +3422,27 @@ if active_view == "User Approvals":
                             """
                             UPDATE admin_users
                             SET approval_status = 'Blocked'
-                            WHERE username = ? AND role = 'Admin'
+                            WHERE username = ? AND role = ?
                             """,
-                            (managed_username,)
+                            (managed_username, managed_role)
                         )
                         if cursor.rowcount != 1:
-                            st.warning("This administrator account was not changed.")
+                            st.warning("This account was not changed.")
                         else:
                             conn.commit()
                             st.toast(f"{managed_username} has been blocked.")
                             st.rerun()
                     except sqlite3.Error:
                         conn.rollback()
-                        st.error("Unable to block this administrator. Please try again.")
+                        st.error("Unable to block this account. Please try again.")
                     finally:
                         conn.close()
             else:
                 if st.button(
-                    "Unblock administrator",
+                    f"Unblock {managed_role_label}",
                     type="primary",
                     use_container_width=True,
-                    key="unblock_administrator"
+                    key="unblock_staff_account"
                 ):
                     conn = get_db_connection()
                     try:
@@ -3294,31 +3450,31 @@ if active_view == "User Approvals":
                             """
                             UPDATE admin_users
                             SET approval_status = 'Approved'
-                            WHERE username = ? AND role = 'Admin'
+                            WHERE username = ? AND role = ?
                             """,
-                            (managed_username,)
+                            (managed_username, managed_role)
                         )
                         if cursor.rowcount != 1:
-                            st.warning("This administrator account was not changed.")
+                            st.warning("This account was not changed.")
                         else:
                             conn.commit()
                             st.toast(f"{managed_username} has been unblocked.")
                             st.rerun()
                     except sqlite3.Error:
                         conn.rollback()
-                        st.error("Unable to unblock this administrator. Please try again.")
+                        st.error("Unable to unblock this account. Please try again.")
                     finally:
                         conn.close()
         else:
-            st.info("There are no approved or blocked administrator accounts to manage.")
+            st.info("There are no approved or blocked staff accounts to manage.")
 
     else:
-        st.info("There are no administrator accounts.")
+        st.info("There are no staff accounts.")
 
     st.divider()
     st.subheader("Pending account requests")
     st.caption(
-        "New accounts start as Admin. Only the Moderator can approve or reject access requests."
+        "Requests may be for Admin or Counselor access. Only Moderators can approve or reject them."
     )
 
     conn = None
@@ -3326,7 +3482,7 @@ if active_view == "User Approvals":
         conn = get_db_connection()
         pending_rows = conn.execute(
             """
-            SELECT username, full_name, email, created_at
+            SELECT username, full_name, email, role, created_at
             FROM admin_users
             WHERE approval_status = 'Pending'
             ORDER BY created_at, username
@@ -3354,6 +3510,7 @@ if active_view == "User Approvals":
                     "Username": row["username"],
                     "Full name": row["full_name"] or "",
                     "Email": row["email"] or "",
+                    "Requested role": row["role"],
                     "Requested at": row["created_at"],
                 }
                 for row in pending_rows
@@ -3369,34 +3526,40 @@ if active_view == "User Approvals":
             "Account request",
             list(pending_by_username),
             format_func=lambda username: (
-                f"{pending_by_username[username]['full_name'] or username} ({username})"
+                f"{pending_by_username[username]['full_name'] or username} ({username}) "
+                f"· {pending_by_username[username]['role']}"
             ),
             key="approval_selected_user"
         )
         approve_col, reject_col = st.columns(2)
         with approve_col:
             if st.button(
-                "Approve account",
+                "Approve request",
                 type="primary",
                 use_container_width=True,
                 key="approve_account_request"
             ):
+                requested_role = pending_by_username[selected_username]["role"]
+                if requested_role not in {"Admin", "Counselor"}:
+                    st.error("This request has an unsupported role and cannot be approved.")
+                    st.stop()
                 conn = get_db_connection()
                 try:
                     cursor = conn.execute(
                         """
                         UPDATE admin_users
                         SET approval_status = 'Approved'
-                        WHERE username = ? AND approval_status = 'Pending'
+                        WHERE username = ? AND role = ?
+                          AND approval_status = 'Pending'
                         """,
-                        (selected_username,)
+                        (selected_username, requested_role)
                     )
                     if cursor.rowcount != 1:
                         conn.rollback()
                         st.warning("This request is no longer pending.")
                     else:
                         conn.commit()
-                        st.toast(f"{selected_username} approved as Admin.")
+                        st.toast(f"{selected_username} approved as {requested_role}.")
                         st.rerun()
                 except sqlite3.Error:
                     conn.rollback()
@@ -3434,8 +3597,155 @@ if active_view == "User Approvals":
                     conn.close()
 
 
+if active_view == "Counselor Follow-up":
+    followup_batch_ids = batch_ids if is_overall else [batch_id]
+    placeholders = ",".join("?" for _ in followup_batch_ids)
+    conn = get_db_connection()
+    try:
+        followup_students = conn.execute(
+            f"""
+            SELECT student_code, batch_id
+            FROM students_identity
+            WHERE batch_id IN ({placeholders})
+            ORDER BY batch_id, student_code
+            """,
+            followup_batch_ids,
+        ).fetchall()
+    except sqlite3.Error:
+        st.error("Unable to load students for counselor follow-up.")
+        followup_students = []
+    finally:
+        conn.close()
+
+    if not followup_students:
+        st.info("No students are available in the selected cohort.")
+    else:
+        student_batches = {
+            row["student_code"]: row["batch_id"]
+            for row in followup_students
+        }
+        selected_student = st.selectbox(
+            "Student code",
+            list(student_batches),
+            format_func=lambda code: f"{student_batches[code]} · {code}",
+        )
+        outcomes = [
+            "Contact attempted",
+            "Meeting scheduled",
+            "Counseling session completed",
+            "Academic support plan agreed",
+            "Referred to additional support",
+            "No response",
+            "Other / pending",
+        ]
+        with st.form("counselor_followup_form", clear_on_submit=True):
+            action_taken = st.text_area(
+                "Action planned or taken",
+                max_chars=2000,
+                help="Describe the support action chosen by the Counselor or Moderator.",
+            )
+            outcome = st.selectbox("Intervention outcome", outcomes)
+            note = st.text_area(
+                "Follow-up note",
+                max_chars=5000,
+                help="Record only information needed to coordinate student support.",
+            )
+            submitted = st.form_submit_button(
+                "Save follow-up",
+                type="primary",
+            )
+
+        if submitted:
+            clean_action = action_taken.strip()
+            clean_note = note.strip()
+            if not clean_action:
+                st.error("Describe the action planned or taken before saving.")
+            elif not clean_note:
+                st.error("Enter a follow-up note before saving.")
+            else:
+                conn = get_db_connection()
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO counselor_followups
+                            (student_code, counselor_username, action_taken,
+                             note, outcome, created_at)
+                        SELECT ?, ?, ?, ?, ?, ?
+                        WHERE EXISTS (
+                            SELECT 1
+                            FROM students_identity
+                            WHERE student_code = ? AND batch_id = ?
+                        )
+                        """,
+                        (
+                            selected_student,
+                            current_username,
+                            clean_action,
+                            clean_note,
+                            outcome,
+                            now_ist().strftime("%Y-%m-%d %H:%M:%S IST"),
+                            selected_student,
+                            student_batches[selected_student],
+                        ),
+                    )
+                    if conn.total_changes == 0:
+                        conn.rollback()
+                        st.error("The selected student is no longer available.")
+                    else:
+                        conn.commit()
+                        st.success("Follow-up note saved.")
+                except sqlite3.Error:
+                    conn.rollback()
+                    st.error("Unable to save the follow-up note. Please try again.")
+                finally:
+                    conn.close()
+
+        conn = get_db_connection()
+        try:
+            history = conn.execute(
+                """
+                SELECT
+                    counselor_username AS recorded_by,
+                    COALESCE(NULLIF(action_taken, ''), 'Not recorded') AS action_taken,
+                    note,
+                    outcome,
+                    created_at
+                FROM counselor_followups
+                WHERE student_code = ?
+                ORDER BY id DESC
+                LIMIT 20
+                """,
+                (selected_student,),
+            ).fetchall()
+        except sqlite3.Error:
+            st.error("Unable to load follow-up history.")
+            history = []
+        finally:
+            conn.close()
+
+        st.subheader("Recent follow-up history")
+        if not history:
+            st.info("No follow-up records have been logged for this student.")
+        else:
+            st.dataframe(
+                pd.DataFrame([dict(row) for row in history]),
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+                    "recorded_by": st.column_config.TextColumn("Recorded by"),
+                    "action_taken": st.column_config.TextColumn(
+                        "Action planned or taken",
+                        width="large",
+                    ),
+                    "note": st.column_config.TextColumn("Note", width="large"),
+                    "outcome": st.column_config.TextColumn("Outcome"),
+                    "created_at": st.column_config.TextColumn("Logged at"),
+                },
+            )
+
+
 # =====================================================
-# 18. FOOTER
+# 19. FOOTER
 # =====================================================
 
 

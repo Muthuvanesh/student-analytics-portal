@@ -6,7 +6,8 @@ import os
 import pandas as pd
 import sqlite3
 
-from app.models import get_db_connection, init_db
+from app.models import DB_FILE, get_db_connection, init_db
+from app.notifications import compute_metric_batch_risks, process_risk_alerts
 from app.risk_engine import calculate_risk_score
 
 load_dotenv()
@@ -131,8 +132,29 @@ def get_batch_risk(batch_id: str, api_key: str = Depends(verify_api_key)):
         })
         
     conn.close()
-    results.sort(key=lambda x: x["risk_score"], reverse=True)
+    results.sort(
+        key=lambda x: (
+            x["risk_score"] if x["risk_score"] is not None else -1
+        ),
+        reverse=True,
+    )
     return {"batch_id": batch_id, "student_count": len(results), "students": results}
+
+@app.post("/api/risk/alerts/batch/{batch_id}/evaluate")
+def evaluate_batch_risk_alerts(
+    batch_id: str,
+    api_key: str = Depends(verify_api_key),
+):
+    students = compute_metric_batch_risks(batch_id, DB_FILE)
+    if not students:
+        raise HTTPException(status_code=404, detail=f"No students found for batch {batch_id}")
+
+    notifications = process_risk_alerts(batch_id, students, DB_FILE)
+    return {
+        "batch_id": batch_id,
+        "student_count": len(students),
+        "alert_notifications": notifications,
+    }
 
 @app.get("/api/students/{student_code}/identity")
 def get_student_identity(student_code: str, reason_code: str = Query(...), api_key: str = Depends(verify_api_key)):

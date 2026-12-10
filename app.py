@@ -13,15 +13,24 @@ from email.utils import formataddr
 from dotenv import load_dotenv
 
 
+import importlib
 from pathlib import Path
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
+import app.notifications as _notifications_module
+if not hasattr(_notifications_module, "complete_staff_action"):
+    _notifications_module = importlib.reload(_notifications_module)
+
 from app.notifications import (
+    complete_staff_action,
     compute_metric_batch_risks,
+    create_student_referral,
     ensure_workflow_tables,
+    get_student_support_statuses,
     process_risk_alerts,
+    record_counselor_decision,
 )
 from app.risk_engine import compute_batch_risk_scores
 
@@ -1441,8 +1450,7 @@ if not st.session_state["logged_in"]:
 
 
                 st.info(
-                    "A moderator must approve your request before you can sign in. "
-                    "Counselors can access follow-up records and shared decision summaries."
+                    "A moderator must approve your request before you can sign in."
                 )
 
 
@@ -2233,10 +2241,22 @@ st.markdown(DASHBOARD_CSS, unsafe_allow_html=True)
 BAND_ORDER = ["High", "Medium", "Low", "No data"]
 
 REASON_LABELS = {
+    "COUNSELOR_REFERRAL": "Counselor referral review",
+    "COUNSELING_ASSESSMENT": "Counseling assessment",
     "COUNSELING_INTERVENTION": "Counseling intervention",
     "ACADEMIC_ADVISING": "Academic advising",
     "PARENT_MEETING": "Parent meeting",
 }
+
+DECISION_CATEGORIES = [
+    "1-on-1 Academic Mentoring",
+    "Attendance Recovery Plan",
+    "Assignment / Quiz Deadline Extension",
+    "Parent / Guardian Outreach",
+    "Peer Tutoring / Extra Lab",
+    "Counseling Check-in",
+    "No Action Needed (Monitor)",
+]
 
 
 def now_ist():
@@ -2420,7 +2440,7 @@ available_views = (
     if current_role in MODERATOR_ROLES
     else admin_views
     if current_role in ADMIN_ROLES
-    else ["Counselor Follow-up", "Compliance Audit"]
+    else ["Counselor Follow-up", "Identity Lookup", "Compliance Audit"]
 )
 
 active_view = st.sidebar.radio(
@@ -2470,10 +2490,10 @@ with st.sidebar:
 
 
 VIEW_TITLES = {
-    "Risk Analytics": ("Risk analytics", "Distinct synthetic demo scores; automated alerts use metric-based scores."),
+    "Risk Analytics": ("Risk analytics", "Review cohort risk, refer students to counselors, and act on counselor decisions."),
     "Identity Lookup": ("Identity lookup", "Reveal a student's identity for an approved purpose. Every lookup is logged."),
     "Compliance Audit": ("Compliance audit", "Review identity access and shared student-support decisions."),
-    "Counselor Follow-up": ("Counselor follow-up", "Counselors and Moderators choose and record student-support actions."),
+    "Counselor Follow-up": ("Counselor follow-up", "Review referrals and high-risk alerts, decide support actions, and log private notes."),
     "User Approvals": ("User approvals", "Review and manage Admin and Counselor access."),
 }
 page_title, page_subtitle = VIEW_TITLES[active_view]
@@ -2604,6 +2624,20 @@ if active_view == "Risk Analytics":
                 df["display_student_code"] = [
                     display_code_map[(batch, str(code))]
                     for batch, code in zip(df["batch_id"], df["student_code"])
+                ]
+                support_conn = get_db_connection()
+                try:
+                    support_statuses = get_student_support_statuses(
+                        support_conn,
+                        df["student_code"].astype(str).tolist(),
+                    )
+                except sqlite3.Error:
+                    support_statuses = {}
+                finally:
+                    support_conn.close()
+                df["support_status"] = [
+                    support_statuses.get(str(code), "Not referred")
+                    for code in df["student_code"]
                 ]
 
                 total = len(df)
@@ -2773,7 +2807,11 @@ if active_view == "Risk Analytics":
                         if filtered.empty:
                             st.info("No students match these filters. Clear a filter to see more.")
                         else:
-                            display_columns = ["student_code", "risk_score", "risk_band"]
+                            display_columns = [
+                                "student_code",
+                                "risk_score",
+                                "risk_band",
+                            ]
                             if is_overall:
                                 display_columns.insert(0, "batch_id")
                             display_df = filtered[display_columns].copy()
@@ -2785,6 +2823,7 @@ if active_view == "Risk Analytics":
                                 "Insufficient history": "— Insufficient history",
                                 "No data": "— No data",
                             })
+                            display_df["support_status"] = filtered["support_status"]
                             download_df = filtered.drop(
                                 columns=["display_student_code"]
                             ).copy()
@@ -2814,6 +2853,7 @@ if active_view == "Risk Analytics":
                                     ),
                                     "risk_band": st.column_config.TextColumn("Risk band"),
                                     "trend_status": st.column_config.TextColumn("Trend"),
+                                    "support_status": st.column_config.TextColumn("Support status"),
                                 }
                             )
 
@@ -2886,6 +2926,197 @@ if active_view == "Risk Analytics":
                         {rows}
                         """)
 
+                # ----- Staff referral & Counselor final decision queue -----
+                st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+                with st.container(border=True):
+                    st.subheader("Support coordination: Referrals & Counselor decisions")
+                    st.markdown(
+                        "<div class='section-note'>Refer at-risk students to a Counselor, review shared final decisions, "
+                        "and mark completed administrative actions. Private counseling notes stay hidden.</div>",
+                        unsafe_allow_html=True,
+                    )
+
+                    if "staff_coord_flash" in st.session_state:
+                        st.success(st.session_state.pop("staff_coord_flash"))
+
+                    refer_tab, decisions_tab = st.tabs([
+                        "Refer student to Counselor",
+                        "Counselor final decisions (Staff action queue)",
+                    ])
+
+                    with refer_tab:
+                        refer_candidates = df.sort_values(
+                            ["trend_warning", "risk_score"],
+                            ascending=[False, False],
+                            na_position="last",
+                        )
+                        candidate_codes = refer_candidates["student_code"].astype(str).tolist()
+                        candidate_labels = {
+                            str(row["student_code"]): (
+                                f"{row['batch_id']} · {row['display_student_code']} ({row['student_code']}) "
+                                f"· {row['risk_band']} ({row['support_status']})"
+                            )
+                            for _, row in refer_candidates.iterrows()
+                        }
+                        with st.form("refer_student_form", clear_on_submit=True):
+                            refer_code = st.selectbox(
+                                "Select student to refer",
+                                candidate_codes,
+                                format_func=lambda code: candidate_labels[code],
+                                key=f"refer_select_{batch_id}",
+                            )
+                            referral_reason = st.text_area(
+                                "Observation / reason for Counselor review",
+                                max_chars=1000,
+                                placeholder="e.g. Attendance dropped in recent weeks; needs Counselor outreach.",
+                            )
+                            refer_submitted = st.form_submit_button(
+                                "Refer to Counselor",
+                                type="primary",
+                            )
+
+                        if refer_submitted:
+                            conn = get_db_connection()
+                            try:
+                                ok, message = create_student_referral(
+                                    conn,
+                                    refer_code,
+                                    current_username,
+                                    referral_reason,
+                                    now_ist().strftime("%Y-%m-%d %H:%M:%S IST"),
+                                )
+                            except sqlite3.Error:
+                                conn.rollback()
+                                ok, message = False, "Unable to save the referral. Please try again."
+                            finally:
+                                conn.close()
+
+                            if ok:
+                                st.toast(message)
+                                st.session_state["staff_coord_flash"] = message
+                                st.rerun()
+                            else:
+                                st.warning(message)
+
+                    with decisions_tab:
+                        scope_batches = batch_ids if is_overall else [batch_id]
+                        placeholders = ",".join("?" for _ in scope_batches)
+                        conn = get_db_connection()
+                        try:
+                            ensure_workflow_tables(conn)
+                            conn.commit()
+                            final_decisions = conn.execute(
+                                f"""
+                                SELECT
+                                    f.id,
+                                    i.batch_id,
+                                    f.student_code,
+                                    f.counselor_username,
+                                    COALESCE(NULLIF(TRIM(f.decision_category), ''), f.action_taken) AS decision_category,
+                                    COALESCE(NULLIF(TRIM(f.staff_instruction), ''), f.action_taken) AS staff_instruction,
+                                    f.outcome,
+                                    f.staff_status,
+                                    f.staff_action_by,
+                                    f.staff_completed_at,
+                                    f.created_at
+                                FROM counselor_followups AS f
+                                JOIN students_identity AS i
+                                    ON i.student_code = f.student_code
+                                WHERE f.is_final_decision = 1
+                                  AND i.batch_id IN ({placeholders})
+                                ORDER BY
+                                    CASE f.staff_status
+                                        WHEN 'Pending Staff Action' THEN 0
+                                        WHEN 'No Action Needed' THEN 1
+                                        ELSE 2
+                                    END,
+                                    f.id DESC
+                                """,
+                                scope_batches,
+                            ).fetchall()
+                        except sqlite3.Error:
+                            final_decisions = []
+                            st.error("Unable to load Counselor decisions.")
+                        finally:
+                            conn.close()
+
+                        if not final_decisions:
+                            st.info("No Counselor final decisions have been issued for this cohort yet.")
+                        else:
+                            decision_rows = [
+                                {
+                                    "Batch": row["batch_id"],
+                                    "Student code": (
+                                        f"{display_code_map.get((row['batch_id'], row['student_code']), row['student_code'])} "
+                                        f"({row['student_code']})"
+                                    ),
+                                    "Final decision": row["decision_category"],
+                                    "Instruction for staff": row["staff_instruction"],
+                                    "Outcome": row["outcome"],
+                                    "Decided by": row["counselor_username"],
+                                    "Decided at": row["created_at"],
+                                    "Staff status": row["staff_status"],
+                                    "Completed by": row["staff_action_by"] or "—",
+                                }
+                                for row in final_decisions
+                            ]
+                            st.dataframe(
+                                pd.DataFrame(decision_rows),
+                                use_container_width=True,
+                                hide_index=True,
+                            )
+
+                            pending_actions = [
+                                row for row in final_decisions
+                                if row["staff_status"] == "Pending Staff Action"
+                            ]
+                            if pending_actions:
+                                pending_by_id = {row["id"]: row for row in pending_actions}
+                                with st.form("complete_staff_action_form", clear_on_submit=True):
+                                    selected_decision_id = st.selectbox(
+                                        "Pending staff action to complete",
+                                        list(pending_by_id),
+                                        format_func=lambda fid: (
+                                            f"{pending_by_id[fid]['batch_id']} · "
+                                            f"{display_code_map.get((pending_by_id[fid]['batch_id'], pending_by_id[fid]['student_code']), pending_by_id[fid]['student_code'])} "
+                                            f"({pending_by_id[fid]['student_code']}) — "
+                                            f"{pending_by_id[fid]['decision_category']}"
+                                        ),
+                                        key=f"pending_action_{batch_id}",
+                                    )
+                                    staff_action_note = st.text_input(
+                                        "Staff completion note (optional)",
+                                        max_chars=500,
+                                        placeholder="e.g. Sent parent notification email and updated attendance plan.",
+                                    )
+                                    complete_submitted = st.form_submit_button(
+                                        "Mark Staff Action Completed",
+                                        type="primary",
+                                    )
+
+                                if complete_submitted:
+                                    conn = get_db_connection()
+                                    try:
+                                        ok, message = complete_staff_action(
+                                            conn,
+                                            selected_decision_id,
+                                            current_username,
+                                            staff_action_note,
+                                            now_ist().strftime("%Y-%m-%d %H:%M:%S IST"),
+                                        )
+                                    except sqlite3.Error:
+                                        conn.rollback()
+                                        ok, message = False, "Unable to update staff action status."
+                                    finally:
+                                        conn.close()
+
+                                    if ok:
+                                        st.toast(message)
+                                        st.session_state["staff_coord_flash"] = message
+                                        st.rerun()
+                                    else:
+                                        st.warning(message)
+
     except Exception as error:
         st.error("Error loading batch risk data.")
         st.exception(error)
@@ -2937,9 +3168,10 @@ if active_view == "Identity Lookup":
         record["student_code"]: record for record in lookup_records
     }
     student_labels = {
-        record["student_code"]: lookup_code_map[
-            (record["batch_id"], record["student_code"])
-        ]
+        record["student_code"]: (
+            f"{lookup_code_map[(record['batch_id'], record['student_code'])]} · "
+            f"{record['student_code']}"
+        )
         for record in lookup_records
     }
 
@@ -2955,7 +3187,7 @@ if active_view == "Identity Lookup":
             with st.container(border=True):
                 st.subheader("Request identity")
                 st.markdown(
-                    "<div class='section-note'>Choose a student by name and email and the reason for this lookup. "
+                    "<div class='section-note'>Choose a student code and the reason for this lookup. "
                     "Your username, the reason and the time are saved to the audit log.</div>",
                     unsafe_allow_html=True
                 )
@@ -3057,7 +3289,7 @@ if active_view == "Identity Lookup":
                     render_html("""
                     <div class="empty-state">
                         <strong>No identity revealed yet</strong>
-                        Pick a student by name and email and a reason, then select Look up identity.
+                        Pick a student code and a reason, then select Look up identity.
                         The details appear here.
                     </div>
                     """)
@@ -3260,10 +3492,19 @@ if active_view == "Compliance Audit":
                 f.student_code,
                 f.counselor_username AS recorded_by,
                 COALESCE(
+                    NULLIF(TRIM(f.decision_category), ''),
                     NULLIF(TRIM(f.action_taken), ''),
                     'Not recorded'
-                ) AS action_taken,
+                ) AS decision_category,
+                COALESCE(
+                    NULLIF(TRIM(f.staff_instruction), ''),
+                    NULLIF(TRIM(f.action_taken), ''),
+                    'Not recorded'
+                ) AS staff_instruction,
                 f.outcome,
+                CASE WHEN f.is_final_decision = 1 THEN 'Final decision' ELSE 'Follow-up note' END AS record_type,
+                f.staff_status,
+                COALESCE(NULLIF(TRIM(f.staff_action_by), ''), '—') AS staff_action_by,
                 f.created_at
             FROM counselor_followups AS f
             JOIN students_identity AS i
@@ -3292,7 +3533,7 @@ if active_view == "Compliance Audit":
         else:
             decision_search = st.text_input(
                 "Search decisions",
-                placeholder="Student code or support action",
+                placeholder="Student code, decision, or instruction",
                 key="decision_audit_search",
             )
             decision_view = decision_df
@@ -3301,10 +3542,15 @@ if active_view == "Compliance Audit":
                 matches_student = decision_view["student_code"].astype(str).str.contains(
                     query, case=False, na=False, regex=False
                 )
-                matches_action = decision_view["action_taken"].astype(str).str.contains(
+                matches_category = decision_view["decision_category"].astype(str).str.contains(
                     query, case=False, na=False, regex=False
                 )
-                decision_view = decision_view[matches_student | matches_action]
+                matches_instruction = decision_view["staff_instruction"].astype(str).str.contains(
+                    query, case=False, na=False, regex=False
+                )
+                decision_view = decision_view[
+                    matches_student | matches_category | matches_instruction
+                ]
 
             if decision_view.empty:
                 st.info("No decision records match this search.")
@@ -3317,11 +3563,15 @@ if active_view == "Compliance Audit":
                         "batch_id": st.column_config.TextColumn("Batch"),
                         "student_code": st.column_config.TextColumn("Student code"),
                         "recorded_by": st.column_config.TextColumn("Recorded by"),
-                        "action_taken": st.column_config.TextColumn(
-                            "Support action",
+                        "decision_category": st.column_config.TextColumn("Decision"),
+                        "staff_instruction": st.column_config.TextColumn(
+                            "Instruction for staff",
                             width="large",
                         ),
                         "outcome": st.column_config.TextColumn("Outcome"),
+                        "record_type": st.column_config.TextColumn("Type"),
+                        "staff_status": st.column_config.TextColumn("Staff status"),
+                        "staff_action_by": st.column_config.TextColumn("Completed by"),
                         "created_at": st.column_config.TextColumn("Recorded at"),
                     },
                 )
@@ -3602,6 +3852,8 @@ if active_view == "Counselor Follow-up":
     placeholders = ",".join("?" for _ in followup_batch_ids)
     conn = get_db_connection()
     try:
+        ensure_workflow_tables(conn)
+        conn.commit()
         followup_students = conn.execute(
             f"""
             SELECT student_code, batch_id
@@ -3611,24 +3863,195 @@ if active_view == "Counselor Follow-up":
             """,
             followup_batch_ids,
         ).fetchall()
+        pending_referral_rows = conn.execute(
+            f"""
+            SELECT
+                r.id,
+                r.student_code,
+                i.batch_id,
+                r.referred_by,
+                r.referral_reason,
+                r.referred_at
+            FROM student_referrals AS r
+            JOIN students_identity AS i
+                ON i.student_code = r.student_code
+            WHERE r.status = 'Pending Counselor Review'
+              AND i.batch_id IN ({placeholders})
+            ORDER BY r.id DESC
+            """,
+            followup_batch_ids,
+        ).fetchall()
     except sqlite3.Error:
         st.error("Unable to load students for counselor follow-up.")
         followup_students = []
+        pending_referral_rows = []
     finally:
         conn.close()
 
     if not followup_students:
         st.info("No students are available in the selected cohort.")
     else:
+        metric_by_code = {}
+        for cohort_id in followup_batch_ids:
+            for item in compute_metric_batch_risks(cohort_id, str(DB_PATH)):
+                metric_by_code[item["student_code"]] = item
+
+        if any(
+            item.get("illustrative_variation")
+            for item in metric_by_code.values()
+        ):
+            st.caption(
+                "Synthetic sample metric scores and factor percentages are adjusted "
+                "to unique one-decimal illustrative values across sample weeks. "
+                "Risk bands remain based on unadjusted metrics."
+            )
+
+        def display_metric_score(item):
+            value = item.get("risk_score")
+            if value is None:
+                return value
+            return f"{value:.1f}"
+
+        def display_metric_factor(item, factor_name):
+            value = item["factors"].get(factor_name)
+            if value is None:
+                return value
+            return f"{value:.1f}"
+
+        followup_code_map = risk_analytics_code_map(
+            pd.DataFrame(
+                [
+                    {"batch_id": row["batch_id"], "student_code": row["student_code"]}
+                    for row in followup_students
+                ],
+                columns=["batch_id", "student_code"],
+            ),
+            batch_ids,
+        )
+        pending_by_code = {}
+        for row in pending_referral_rows:
+            pending_by_code.setdefault(row["student_code"], row)
+
+        if "counselor_flash" in st.session_state:
+            st.success(st.session_state.pop("counselor_flash"))
+
+        # ----- Pending staff referrals & high-risk metric queue -----
+        with st.container(border=True):
+            st.subheader("Pending referrals & high-risk review queue")
+            st.caption(
+                "Students referred by Admin/Staff or currently scoring in the High metric-risk band. "
+                "Use Identity Lookup when you need to view a student's contact details."
+            )
+            queue_tab_ref, queue_tab_high = st.tabs([
+                f"Staff referrals ({len(pending_referral_rows)})",
+                "High metric-risk students",
+            ])
+            with queue_tab_ref:
+                if not pending_referral_rows:
+                    st.info("No pending staff referrals for the selected cohort.")
+                else:
+                    ref_table = [
+                        {
+                            "Batch": row["batch_id"],
+                            "Student code": (
+                                f"{followup_code_map[(row['batch_id'], row['student_code'])]} · "
+                                f"{row['student_code']}"
+                            ),
+                            "Metric band": metric_by_code.get(row["student_code"], {}).get("risk_band", "No data"),
+                            "Metric score": display_metric_score(
+                                metric_by_code.get(row["student_code"], {})
+                            ),
+                            "Referred by": row["referred_by"],
+                            "Reason": row["referral_reason"],
+                            "Referred at": row["referred_at"],
+                        }
+                        for row in pending_referral_rows
+                    ]
+                    st.dataframe(pd.DataFrame(ref_table), use_container_width=True, hide_index=True)
+
+            with queue_tab_high:
+                high_metric_students = [
+                    row
+                    for row in followup_students
+                    if metric_by_code.get(row["student_code"], {}).get("risk_band") == "High"
+                ]
+                high_metric_students.sort(
+                    key=lambda row: metric_by_code[row["student_code"]]["risk_score"],
+                    reverse=True,
+                )
+                high_metric_rows = [
+                    {
+                        "Batch": row["batch_id"],
+                        "Student code": (
+                            f"{followup_code_map[(row['batch_id'], row['student_code'])]} · "
+                            f"{row['student_code']}"
+                        ),
+                        "Metric score": display_metric_score(
+                            metric_by_code[row["student_code"]]
+                        ),
+                        "Attendance risk": display_metric_factor(
+                            metric_by_code[row["student_code"]], "attendance_risk"
+                        ),
+                        "Academic risk": display_metric_factor(
+                            metric_by_code[row["student_code"]], "academic_risk"
+                        ),
+                        "Engagement risk": display_metric_factor(
+                            metric_by_code[row["student_code"]], "engagement_risk"
+                        ),
+                        "Referred": "Pending" if row["student_code"] in pending_by_code else "No",
+                    }
+                    for row in high_metric_students
+                ]
+                if not high_metric_rows:
+                    st.info("No students are currently in the High metric-risk band for this cohort.")
+                else:
+                    high_df = pd.DataFrame(high_metric_rows)
+                    st.dataframe(high_df, use_container_width=True, hide_index=True)
+
         student_batches = {
             row["student_code"]: row["batch_id"]
             for row in followup_students
         }
-        selected_student = st.selectbox(
-            "Student code",
+        sorted_codes = sorted(
             list(student_batches),
-            format_func=lambda code: f"{student_batches[code]} · {code}",
+            key=lambda code: (
+                0 if code in pending_by_code else 1,
+                0 if metric_by_code.get(code, {}).get("risk_band") == "High" else 1,
+                -(metric_by_code.get(code, {}).get("risk_score") or -1),
+                student_batches[code],
+                code,
+            ),
         )
+
+        def _format_followup_student(code):
+            batch = student_batches[code]
+            disp = followup_code_map[(batch, code)]
+            band = metric_by_code.get(code, {}).get("risk_band", "No data")
+            ref_tag = " · [Referred]" if code in pending_by_code else ""
+            return f"{batch} · {disp} ({code}) · {band}{ref_tag}"
+
+        selected_student = st.selectbox(
+            "Student code (pending referrals & high-risk shown first)",
+            sorted_codes,
+            format_func=_format_followup_student,
+        )
+
+        selected_metric = metric_by_code.get(selected_student, {})
+        if selected_metric.get("risk_score") is not None:
+            st.info(
+                f"Metric risk: **{selected_metric['risk_band']} ({display_metric_score(selected_metric)}/100)** "
+                f"— Week {selected_metric['latest_week']} | "
+                f"Attendance risk: {display_metric_factor(selected_metric, 'attendance_risk')}%, "
+                f"Academic risk: {display_metric_factor(selected_metric, 'academic_risk')}%, "
+                f"Engagement risk: {display_metric_factor(selected_metric, 'engagement_risk')}%"
+            )
+        if selected_student in pending_by_code:
+            ref = pending_by_code[selected_student]
+            st.warning(
+                f"**Pending Staff Referral** by `{ref['referred_by']}` ({ref['referred_at']}): "
+                f"{ref['referral_reason']}"
+            )
+
         outcomes = [
             "Contact attempted",
             "Meeting scheduled",
@@ -3638,67 +4061,59 @@ if active_view == "Counselor Follow-up":
             "No response",
             "Other / pending",
         ]
-        with st.form("counselor_followup_form", clear_on_submit=True):
-            action_taken = st.text_area(
-                "Action planned or taken",
+        with st.form("counselor_followup_form", clear_on_submit=False):
+            decision_category = st.selectbox(
+                "Counselor decision / support action",
+                DECISION_CATEGORIES,
+                help="Choose the best action for the student. Shared with Admin/Staff when marked as final decision.",
+            )
+            staff_instruction = st.text_area(
+                "Shared instruction for Admin/Staff",
                 max_chars=2000,
-                help="Describe the support action chosen by the Counselor or Moderator.",
+                help="Clear next step for Staff to execute (visible to Staff; do not put confidential counseling details here).",
+                placeholder="e.g. Grant 5-day assignment extension and schedule weekly attendance check-in.",
             )
             outcome = st.selectbox("Intervention outcome", outcomes)
             note = st.text_area(
-                "Follow-up note",
+                "Private counseling note (confidential)",
                 max_chars=5000,
-                help="Record only information needed to coordinate student support.",
+                help="Visible only to Counselors and Moderators. Hidden from Admin/Staff and Compliance Audit.",
+            )
+            is_final_decision = st.checkbox(
+                "Issue as final decision for Staff (closes pending referrals)",
+                value=True,
             )
             submitted = st.form_submit_button(
-                "Save follow-up",
+                "Save decision & follow-up",
                 type="primary",
             )
 
         if submitted:
-            clean_action = action_taken.strip()
-            clean_note = note.strip()
-            if not clean_action:
-                st.error("Describe the action planned or taken before saving.")
-            elif not clean_note:
-                st.error("Enter a follow-up note before saving.")
+            conn = get_db_connection()
+            try:
+                ok, message = record_counselor_decision(
+                    conn,
+                    selected_student,
+                    current_username,
+                    decision_category,
+                    staff_instruction,
+                    outcome,
+                    note,
+                    is_final_decision,
+                    now_ist().strftime("%Y-%m-%d %H:%M:%S IST"),
+                )
+            except sqlite3.Error:
+                conn.rollback()
+                ok, message = False, "Unable to save the follow-up decision. Please try again."
+            finally:
+                conn.close()
+
+            if ok:
+                st.toast(message)
+                st.session_state["counselor_flash"] = message
+                st.rerun()
             else:
-                conn = get_db_connection()
-                try:
-                    conn.execute(
-                        """
-                        INSERT INTO counselor_followups
-                            (student_code, counselor_username, action_taken,
-                             note, outcome, created_at)
-                        SELECT ?, ?, ?, ?, ?, ?
-                        WHERE EXISTS (
-                            SELECT 1
-                            FROM students_identity
-                            WHERE student_code = ? AND batch_id = ?
-                        )
-                        """,
-                        (
-                            selected_student,
-                            current_username,
-                            clean_action,
-                            clean_note,
-                            outcome,
-                            now_ist().strftime("%Y-%m-%d %H:%M:%S IST"),
-                            selected_student,
-                            student_batches[selected_student],
-                        ),
-                    )
-                    if conn.total_changes == 0:
-                        conn.rollback()
-                        st.error("The selected student is no longer available.")
-                    else:
-                        conn.commit()
-                        st.success("Follow-up note saved.")
-                except sqlite3.Error:
-                    conn.rollback()
-                    st.error("Unable to save the follow-up note. Please try again.")
-                finally:
-                    conn.close()
+                st.error(message)
 
         conn = get_db_connection()
         try:
@@ -3706,9 +4121,13 @@ if active_view == "Counselor Follow-up":
                 """
                 SELECT
                     counselor_username AS recorded_by,
-                    COALESCE(NULLIF(action_taken, ''), 'Not recorded') AS action_taken,
-                    note,
+                    COALESCE(NULLIF(TRIM(decision_category), ''), NULLIF(TRIM(action_taken), ''), 'Not recorded') AS decision_category,
+                    COALESCE(NULLIF(TRIM(staff_instruction), ''), '—') AS staff_instruction,
                     outcome,
+                    CASE WHEN is_final_decision = 1 THEN 'Final' ELSE 'Note' END AS decision_type,
+                    staff_status,
+                    COALESCE(NULLIF(TRIM(staff_action_by), ''), '—') AS staff_action_by,
+                    note,
                     created_at
                 FROM counselor_followups
                 WHERE student_code = ?
@@ -3733,12 +4152,16 @@ if active_view == "Counselor Follow-up":
                 hide_index=True,
                 column_config={
                     "recorded_by": st.column_config.TextColumn("Recorded by"),
-                    "action_taken": st.column_config.TextColumn(
-                        "Action planned or taken",
+                    "decision_category": st.column_config.TextColumn("Decision"),
+                    "staff_instruction": st.column_config.TextColumn(
+                        "Shared instruction",
                         width="large",
                     ),
-                    "note": st.column_config.TextColumn("Note", width="large"),
                     "outcome": st.column_config.TextColumn("Outcome"),
+                    "decision_type": st.column_config.TextColumn("Type"),
+                    "staff_status": st.column_config.TextColumn("Staff status"),
+                    "staff_action_by": st.column_config.TextColumn("Staff completed by"),
+                    "note": st.column_config.TextColumn("Private note", width="large"),
                     "created_at": st.column_config.TextColumn("Logged at"),
                 },
             )

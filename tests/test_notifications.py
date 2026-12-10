@@ -5,9 +5,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.notifications import (
+    _unique_one_decimal_values,
+    complete_staff_action,
     compute_metric_batch_risks,
+    create_student_referral,
     ensure_workflow_tables,
+    get_student_support_statuses,
+    high_risk_review_students,
     process_risk_alerts,
+    record_counselor_decision,
 )
 
 
@@ -85,6 +91,130 @@ class RiskNotificationTests(unittest.TestCase):
         self.assertEqual(student["latest_week"], 1)
         self.assertEqual(student["risk_band"], "High")
         self.assertGreater(student["risk_score"], 70)
+        self.assertFalse(student["illustrative_variation"])
+
+    def test_synthetic_display_values_are_unique_to_one_decimal(self):
+        raw_values = {
+            (f"STU-{index // 4:03d}", index % 4 + 1): 50.0
+            for index in range(200)
+        }
+
+        assigned = _unique_one_decimal_values(raw_values)
+
+        self.assertEqual(len(assigned), 200)
+        self.assertEqual(len(set(assigned.values())), 200)
+        self.assertTrue(
+            all(0 <= value <= 100 and round(value, 1) == value
+                for value in assigned.values())
+        )
+        self.assertEqual(assigned, _unique_one_decimal_values(raw_values))
+
+    def test_synthetic_metric_risk_is_marked_illustrative(self):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute(
+                """
+                INSERT INTO students_identity
+                    (student_code, full_name, batch_id, enrolled_on)
+                VALUES ('STU-2', 'Synthetic Student 2', 'BATCH-1', '2026-01-01')
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO students_identity
+                    (student_code, full_name, batch_id, enrolled_on)
+                VALUES ('STU-3', 'Synthetic Student 3', 'BATCH-1', '2026-01-01')
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO attendance_weekly VALUES ('STU-2', 1, 4, 5)
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO assessment_weekly VALUES ('STU-2', 1, 80, 80)
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO engagement_weekly VALUES ('STU-2', 1, 5, 0)
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO attendance_weekly VALUES ('STU-3', 1, 4, 5)
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO assessment_weekly VALUES ('STU-3', 1, 80, 80)
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO engagement_weekly VALUES ('STU-3', 1, 5, 0)
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        students = {
+            student["student_code"]: student
+            for student in compute_metric_batch_risks("BATCH-1", self.db_path)
+        }
+
+        self.assertFalse(students["STU-1"]["illustrative_variation"])
+        self.assertTrue(students["STU-2"]["illustrative_variation"])
+        self.assertTrue(students["STU-3"]["illustrative_variation"])
+        for field in ("risk_score", "attendance_risk", "academic_risk", "engagement_risk"):
+            values = [
+                students[code]["risk_score"]
+                if field == "risk_score"
+                else students[code]["factors"][field]
+                for code in ("STU-2", "STU-3")
+            ]
+            self.assertEqual(len(set(values)), 2, field)
+
+    def test_high_risk_review_includes_metric_and_dashboard_high_students(self):
+        students = [
+            {"student_code": "METRIC-HIGH", "batch_id": "BATCH-1"},
+            {"student_code": "DASHBOARD-HIGH", "batch_id": "BATCH-1"},
+            {"student_code": "BOTH-HIGH", "batch_id": "BATCH-1"},
+            {"student_code": "LOW", "batch_id": "BATCH-1"},
+        ]
+        metric_by_code = {
+            "METRIC-HIGH": {"risk_band": "High", "risk_score": 81.2},
+            "DASHBOARD-HIGH": {"risk_band": "Low", "risk_score": 32.4},
+            "BOTH-HIGH": {"risk_band": "High", "risk_score": 77.1},
+            "LOW": {"risk_band": "Low", "risk_score": 20.0},
+        }
+        dashboard_by_code = {
+            "METRIC-HIGH": {"risk_band": "Low", "risk_score": 30},
+            "DASHBOARD-HIGH": {"risk_band": "High", "risk_score": 84},
+            "BOTH-HIGH": {"risk_band": "High", "risk_score": 75},
+            "LOW": {"risk_band": "Low", "risk_score": 15},
+        }
+
+        review_students = high_risk_review_students(
+            students,
+            metric_by_code,
+            dashboard_by_code,
+        )
+
+        self.assertEqual(
+            [student["student_code"] for student in review_students],
+            ["METRIC-HIGH", "DASHBOARD-HIGH", "BOTH-HIGH"],
+        )
+        self.assertEqual(
+            [student["risk_source"] for student in review_students],
+            ["Metric", "Dashboard demo", "Metric and dashboard"],
+        )
+        self.assertEqual(
+            [student["review_score"] for student in review_students],
+            [81.2, 84, 77.1],
+        )
 
     def test_existing_followups_gain_action_field_without_losing_records(self):
         conn = sqlite3.connect(self.db_path)
@@ -188,6 +318,7 @@ class RiskNotificationTests(unittest.TestCase):
             summary = process_risk_alerts("BATCH-1", [high], self.db_path)
 
         self.assertEqual(summary["created"], 1)
+        self.assertEqual(summary["failures"], [])
         conn = sqlite3.connect(self.db_path)
         try:
             alert_count = conn.execute(
@@ -196,6 +327,74 @@ class RiskNotificationTests(unittest.TestCase):
         finally:
             conn.close()
         self.assertEqual(alert_count, 2)
+
+    def test_referral_counselor_decision_and_staff_completion_flow(self):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            self.assertEqual(
+                get_student_support_statuses(conn, ["STU-1"]),
+                {"STU-1": "Not referred"},
+            )
+
+            ok, _ = create_student_referral(
+                conn,
+                "STU-1",
+                "staff_admin",
+                "Missed two consecutive sessions",
+                "2026-12-09 10:00:00 IST",
+            )
+            self.assertTrue(ok)
+            duplicate_ok, _ = create_student_referral(
+                conn,
+                "STU-1",
+                "staff_admin",
+                "Duplicate referral",
+                "2026-12-09 10:05:00 IST",
+            )
+            self.assertFalse(duplicate_ok)
+            self.assertEqual(
+                get_student_support_statuses(conn, ["STU-1"]),
+                {"STU-1": "Pending Counselor"},
+            )
+
+            decided_ok, _ = record_counselor_decision(
+                conn,
+                "STU-1",
+                "counselor1",
+                "Attendance Recovery Plan",
+                "Approve 5-day extension and schedule weekly check-in",
+                "Academic support plan agreed",
+                "Private counseling detail not for staff",
+                True,
+                "2026-12-09 10:15:00 IST",
+            )
+            self.assertTrue(decided_ok)
+            referral_status = conn.execute(
+                "SELECT status, resolved_by FROM student_referrals WHERE student_code = 'STU-1'"
+            ).fetchone()
+            self.assertEqual(referral_status, ("Decision Issued", "counselor1"))
+            self.assertEqual(
+                get_student_support_statuses(conn, ["STU-1"]),
+                {"STU-1": "Action pending: Attendance Recovery Plan"},
+            )
+
+            followup_id = conn.execute(
+                "SELECT id FROM counselor_followups WHERE student_code = 'STU-1' ORDER BY id DESC LIMIT 1"
+            ).fetchone()[0]
+            completed_ok, _ = complete_staff_action(
+                conn,
+                followup_id,
+                "staff_admin",
+                "Extension granted and check-in scheduled",
+                "2026-12-09 10:30:00 IST",
+            )
+            self.assertTrue(completed_ok)
+            self.assertEqual(
+                get_student_support_statuses(conn, ["STU-1"]),
+                {"STU-1": "Completed: Attendance Recovery Plan"},
+            )
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

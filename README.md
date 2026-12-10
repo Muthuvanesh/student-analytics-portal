@@ -9,7 +9,7 @@ An academic support portal for reviewing student risk indicators across batches,
 - **Risk analytics:** View cohort and all-batch summaries, risk bands, student scores, and trends.
 - **Student support view:** Filter and review students who may need follow-up.
 - **High-risk alerts:** Email and Slack notifications when a metric-based risk band changes to High, with duplicate suppression and visible delivery status.
-- **Counselor follow-up:** Counselors and Moderators can choose and record support actions, outcomes, and notes with the author and timestamp.
+- **Counselor follow-up:** Counselors and Moderators can choose and record support actions, outcomes, and notes with the author and timestamp. The high-risk queue includes students marked High by metric-based or dashboard demo risk and labels the risk source; alerts remain metric-based.
 - **Identity lookup:** Reveal a student's identity for a selected reason; lookups are recorded in the audit log.
 - **Role-based access:** Admins retain analytics, identity lookup, and audit access; Moderators have all workspaces and manage account requests; Counselors can log follow-ups and view shared decision summaries.
 - **Moderator controls:** Review Admin/Counselor access requests and approve, reject, block, or unblock accounts.

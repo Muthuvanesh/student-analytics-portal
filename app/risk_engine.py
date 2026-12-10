@@ -350,13 +350,14 @@ def compute_batch_risk_scores(batch_id, db_path="academy.db"):
 
     try:
         cursor.execute("""
-            SELECT student_code
+            SELECT student_code, full_name
             FROM students_identity
             WHERE batch_id = ?
             ORDER BY student_code
         """, (batch_id,))
         student_rows = cursor.fetchall()
         student_codes = [row["student_code"] for row in student_rows]
+        student_full_names = {row["student_code"]: row["full_name"] for row in student_rows}
         if not student_codes:
             return {"batch_id": batch_id, "students": []}
 
@@ -417,12 +418,16 @@ def compute_batch_risk_scores(batch_id, db_path="academy.db"):
                 metrics_by_student[student_code]["engagement_weekly"],
             )
             if profile["risk_score"] is not None:
-                profile["risk_score"] = synthetic_scores[student_code]
-                (
-                    profile["risk_band"],
-                    profile["trend_status"],
-                    profile["trend_warning"],
-                ) = _risk_classification(profile["risk_score"])
+                full_name = student_full_names.get(student_code, "") or ""
+                if str(full_name).startswith("Synthetic Student"):
+                    # Synthetic/demo rows keep stable illustrative scores;
+                    # real students keep their metric-based bands.
+                    profile["risk_score"] = synthetic_scores[student_code]
+                    (
+                        profile["risk_band"],
+                        profile["trend_status"],
+                        profile["trend_warning"],
+                    ) = _risk_classification(profile["risk_score"])
             students.append({
                 "student_code": student_code,
                 **profile,

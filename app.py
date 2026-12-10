@@ -2945,7 +2945,7 @@ if active_view == "Risk Analytics":
                     ])
 
                     with refer_tab:
-                        refer_candidates = df.sort_values(
+                        refer_candidates = df[df["risk_band"].isin(["Medium", "High"])].sort_values(
                             ["trend_warning", "risk_score"],
                             ascending=[False, False],
                             na_position="last",
@@ -2958,12 +2958,17 @@ if active_view == "Risk Analytics":
                             )
                             for _, row in refer_candidates.iterrows()
                         }
+                        default_refer_code = st.session_state.get("pending_refer_code", None)
+
                         with st.form("refer_student_form", clear_on_submit=True):
                             refer_code = st.selectbox(
                                 "Select student to refer",
                                 candidate_codes,
                                 format_func=lambda code: candidate_labels[code],
                                 key=f"refer_select_{batch_id}",
+                                index=candidate_codes.index(default_refer_code)
+                                if default_refer_code in candidate_codes
+                                else 0,
                             )
                             referral_reason = st.text_area(
                                 "Observation / reason for Counselor review",
@@ -2994,7 +2999,7 @@ if active_view == "Risk Analytics":
                             if ok:
                                 st.toast(message)
                                 st.session_state["staff_coord_flash"] = message
-                                st.rerun()
+                                st.session_state["pending_refer_code"] = refer_code
                             else:
                                 st.warning(message)
 
@@ -3930,7 +3935,8 @@ if active_view == "Counselor Follow-up":
         )
         pending_by_code = {}
         for row in pending_referral_rows:
-            pending_by_code.setdefault(row["student_code"], row)
+            if metric_by_code.get(row["student_code"], {}).get("risk_band") in {"Medium", "High"}:
+                pending_by_code.setdefault(row["student_code"], row)
 
         if "counselor_flash" in st.session_state:
             st.success(st.session_state.pop("counselor_flash"))
@@ -3942,12 +3948,16 @@ if active_view == "Counselor Follow-up":
                 "Students referred by Admin/Staff or currently scoring in the High metric-risk band. "
                 "Use Identity Lookup when you need to view a student's contact details."
             )
+            referral_rows_display = [
+                row for row in pending_referral_rows
+                if metric_by_code.get(row["student_code"], {}).get("risk_band") in {"Medium", "High"}
+            ]
             queue_tab_ref, queue_tab_high = st.tabs([
-                f"Staff referrals ({len(pending_referral_rows)})",
+                f"Staff referrals ({len(referral_rows_display)})",
                 "High metric-risk students",
             ])
             with queue_tab_ref:
-                if not pending_referral_rows:
+                if not referral_rows_display:
                     st.info("No pending staff referrals for the selected cohort.")
                 else:
                     ref_table = [
@@ -3966,6 +3976,7 @@ if active_view == "Counselor Follow-up":
                             "Referred at": row["referred_at"],
                         }
                         for row in pending_referral_rows
+                        if metric_by_code.get(row["student_code"], {}).get("risk_band") in {"Medium", "High"}
                     ]
                     st.dataframe(pd.DataFrame(ref_table), use_container_width=True, hide_index=True)
 

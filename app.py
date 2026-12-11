@@ -2953,7 +2953,7 @@ if active_view == "Risk Analytics":
                         candidate_codes = refer_candidates["student_code"].astype(str).tolist()
                         candidate_labels = {
                             str(row["student_code"]): (
-                                f"{row['batch_id']} · {row['display_student_code']} ({row['student_code']}) "
+                                f"{row['batch_id']} · {row['display_student_code']} "
                                 f"· {row['risk_band']} ({row['support_status']})"
                             )
                             for _, row in refer_candidates.iterrows()
@@ -3053,7 +3053,6 @@ if active_view == "Risk Analytics":
                                     "Batch": row["batch_id"],
                                     "Student code": (
                                         f"{display_code_map.get((row['batch_id'], row['student_code']), row['student_code'])} "
-                                        f"({row['student_code']})"
                                     ),
                                     "Final decision": row["decision_category"],
                                     "Instruction for staff": row["staff_instruction"],
@@ -3083,8 +3082,7 @@ if active_view == "Risk Analytics":
                                         list(pending_by_id),
                                         format_func=lambda fid: (
                                             f"{pending_by_id[fid]['batch_id']} · "
-                                            f"{display_code_map.get((pending_by_id[fid]['batch_id'], pending_by_id[fid]['student_code']), pending_by_id[fid]['student_code'])} "
-                                            f"({pending_by_id[fid]['student_code']}) — "
+                                            f"{display_code_map.get((pending_by_id[fid]['batch_id'], pending_by_id[fid]['student_code']), pending_by_id[fid]['student_code'])} — "
                                             f"{pending_by_id[fid]['decision_category']}"
                                         ),
                                         key=f"pending_action_{batch_id}",
@@ -3174,8 +3172,7 @@ if active_view == "Identity Lookup":
     }
     student_labels = {
         record["student_code"]: (
-            f"{lookup_code_map[(record['batch_id'], record['student_code'])]} · "
-            f"{record['student_code']}"
+            f"{lookup_code_map[(record['batch_id'], record['student_code'])]}"
         )
         for record in lookup_records
     }
@@ -3898,7 +3895,7 @@ if active_view == "Counselor Follow-up":
     else:
         metric_by_code = {}
         for cohort_id in followup_batch_ids:
-            for item in compute_metric_batch_risks(cohort_id, str(DB_PATH)):
+            for item in compute_batch_risk_scores(cohort_id, str(DB_PATH))["students"]:
                 metric_by_code[item["student_code"]] = item
 
         if any(
@@ -3964,8 +3961,7 @@ if active_view == "Counselor Follow-up":
                         {
                             "Batch": row["batch_id"],
                             "Student code": (
-                                f"{followup_code_map[(row['batch_id'], row['student_code'])]} · "
-                                f"{row['student_code']}"
+                                f"{followup_code_map[(row['batch_id'], row['student_code'])]}"
                             ),
                             "Metric band": metric_by_code.get(row["student_code"], {}).get("risk_band", "No data"),
                             "Metric score": display_metric_score(
@@ -3976,7 +3972,7 @@ if active_view == "Counselor Follow-up":
                             "Referred at": row["referred_at"],
                         }
                         for row in pending_referral_rows
-                        if metric_by_code.get(row["student_code"], {}).get("risk_band") in {"Medium", "High"}
+                        if metric_by_code.get(row["student_code"], {}).get("risk_band") == "High"
                     ]
                     st.dataframe(pd.DataFrame(ref_table), use_container_width=True, hide_index=True)
 
@@ -3994,8 +3990,7 @@ if active_view == "Counselor Follow-up":
                     {
                         "Batch": row["batch_id"],
                         "Student code": (
-                            f"{followup_code_map[(row['batch_id'], row['student_code'])]} · "
-                            f"{row['student_code']}"
+                            f"{followup_code_map[(row['batch_id'], row['student_code'])]}"
                         ),
                         "Metric score": display_metric_score(
                             metric_by_code[row["student_code"]]
@@ -4039,7 +4034,7 @@ if active_view == "Counselor Follow-up":
             disp = followup_code_map[(batch, code)]
             band = metric_by_code.get(code, {}).get("risk_band", "No data")
             ref_tag = " · [Referred]" if code in pending_by_code else ""
-            return f"{batch} · {disp} ({code}) · {band}{ref_tag}"
+            return f"{batch} · {disp} · {band}{ref_tag}"
 
         selected_student = st.selectbox(
             "Student code (pending referrals & high-risk shown first)",

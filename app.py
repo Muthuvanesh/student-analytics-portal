@@ -291,8 +291,17 @@ h1, h2, h3 {
 }
 
 
-div[data-testid="stTextInput"] label {
+div[data-testid="stTextInput"] label,
+div[data-testid="stSelectbox"] label {
     color: #e2e8f0;
+    font-weight: 600;
+    font-size: 13.5px;
+}
+
+div[data-testid="stPills"] label,
+.stApp:has(.brand-panel) div[data-testid="stPills"] label,
+.stApp:has(.brand-panel) div[data-testid="stPills"] label p {
+    color: #e2e8f0 !important;
     font-weight: 600;
     font-size: 13.5px;
 }
@@ -305,6 +314,29 @@ div[data-testid="stTextInput"] label {
     background-color: #172b50 !important;
     color: #f8fafc !important;
     transition: all 0.2s ease;
+}
+
+.stApp:has(.brand-panel) div[data-testid="stSelectbox"] div[data-baseweb="select"] > div {
+    border-radius: 10px;
+    min-height: 48px;
+    border: 1px solid rgba(56, 189, 248, 0.4) !important;
+    background-color: #172b50 !important;
+    color: #f8fafc !important;
+    transition: all 0.2s ease;
+}
+
+.stApp:has(.brand-panel) div[data-testid="stSelectbox"] div[data-baseweb="select"] div,
+.stApp:has(.brand-panel) div[data-testid="stSelectbox"] div[data-baseweb="select"] span,
+.stApp:has(.brand-panel) div[data-testid="stSelectbox"] svg {
+    color: #f8fafc !important;
+    fill: #f8fafc !important;
+}
+
+.stApp:has(.brand-panel) div[data-testid="stSelectbox"] div[data-baseweb="select"]:focus-within > div,
+.stApp:has(.brand-panel) div[data-testid="stSelectbox"] div[data-baseweb="select"]:hover > div {
+    background-color: #1e3a8a !important;
+    border-color: #38bdf8 !important;
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
 }
 
 
@@ -1419,13 +1451,21 @@ if not st.session_state["logged_in"]:
                     key="signup_email"
                 )
 
-                requested_role = st.selectbox(
+                st.markdown(
+                    '<div style="color:#e2e8f0;font-weight:600;font-size:13.5px;'
+                    'margin-bottom:6px;">Account type</div>',
+                    unsafe_allow_html=True
+                )
+                selected_account_type = st.pills(
                     "Account type",
-                    ["Admin", "Counselor"],
-                    format_func=lambda role: (
-                        "Administrator" if role == "Admin" else "Counselor"
-                    ),
+                    ["Administrator", "Counselor"],
+                    selection_mode="single",
+                    default="Administrator",
                     key="signup_role",
+                    label_visibility="collapsed",
+                )
+                requested_role = (
+                    "Admin" if selected_account_type == "Administrator" else "Counselor"
                 )
 
                 col_pass, col_confirm = st.columns(2)
@@ -2113,6 +2153,102 @@ section[data-testid="stSidebar"] [role="radio"] {
     background: #ffffff !important;
     border-color: var(--line) !important;
     border-radius: 8px !important;
+}
+
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] div[data-baseweb="select"],
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] div[data-baseweb="select"] > div,
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] [role="combobox"] {
+    background: #172b50 !important;
+    border: 1px solid rgba(56, 189, 248, 0.4) !important;
+    border-radius: 10px !important;
+    min-height: 48px !important;
+    color: #f8fafc !important;
+}
+
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] div[data-baseweb="select"] div {
+    background: #172b50 !important;
+    color: #f8fafc !important;
+}
+
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] * {
+    background-color: #172b50 !important;
+    color: #f8fafc !important;
+}
+
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] button,
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] svg {
+    background: transparent !important;
+    fill: #f8fafc !important;
+}
+
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] [role="combobox"] *,
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] svg {
+    color: #f8fafc !important;
+    fill: #f8fafc !important;
+}
+
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] div[data-baseweb="select"]:focus-within,
+.stApp:has(.brand-panel) [data-testid="stSelectbox"] div[data-baseweb="select"]:hover {
+    background: #1e3a8a !important;
+    border-color: #38bdf8 !important;
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
+}
+
+.stApp:has(.brand-panel) [data-testid="stRadio"] label {
+    color: #e2e8f0 !important;
+    background: transparent !important;
+    border: none !important;
+    border-radius: 8px !important;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+}
+
+.stApp:has(.brand-panel) [data-testid="stRadio"] label:has(input:checked) {
+    background: rgba(56, 189, 248, 0.12) !important;
+    color: #ffffff !important;
+}
+
+.stApp:has(.brand-panel) [data-testid="stRadio"] [role="radiogroup"] {
+    width: 100%;
+    min-height: 48px;
+    background: #172b50 !important;
+    border: 1px solid rgba(56, 189, 248, 0.4) !important;
+    border-radius: 10px !important;
+    padding: 4px;
+    gap: 4px;
+}
+
+.stApp:has(.brand-panel) [data-testid="stPills"] {
+    width: 100%;
+    min-height: 48px;
+    background: #172b50 !important;
+    border: 1px solid rgba(56, 189, 248, 0.4) !important;
+    border-radius: 10px !important;
+    padding: 4px;
+}
+
+.stApp:has(.brand-panel) [data-testid="stPills"] button {
+    min-height: 38px;
+    border: none !important;
+    border-radius: 8px !important;
+    color: #ffffff !important;
+    background: transparent !important;
+}
+
+.stApp:has(.brand-panel) [data-testid="stPills"] button p,
+.stApp:has(.brand-panel) [data-testid="stPills"] button span,
+.stApp:has(.brand-panel) [data-testid="stPills"] button div {
+    color: #ffffff !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+}
+
+.stApp:has(.brand-panel) [data-testid="stPills"] button[aria-pressed="true"] {
+    background: #1e3a8a !important;
+    color: #ffffff !important;
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
 }
 
 .stApp [data-testid="stTextInput"] input {

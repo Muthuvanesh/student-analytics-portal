@@ -3736,6 +3736,7 @@ if active_view == "User Approvals":
             SELECT username, full_name, email, role, approval_status, created_at
             FROM admin_users
             WHERE role IN ('Admin', 'Counselor')
+              AND lower(username) != 'admin'
             ORDER BY
                 CASE approval_status
                     WHEN 'Pending' THEN 1
@@ -4162,7 +4163,7 @@ if active_view == "Counselor Follow-up":
                 -(metric_by_code.get(code, {}).get("risk_score") or -1),
                 student_batches[code],
                 code,
-            ),
+            )   ,
         )
 
         def _format_followup_student(code):

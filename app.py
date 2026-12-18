@@ -1700,10 +1700,11 @@ section[data-testid="stMain"] .block-container,
     max-width: 260px;
 }
 
-[data-testid="stSidebar"][aria-expanded="false"] {
+.stApp:has(button[aria-label="Expand sidebar"]) [data-testid="stSidebar"] {
     width: 0 !important;
     min-width: 0 !important;
     max-width: 0 !important;
+    flex-basis: 0 !important;
 }
 
 section[data-testid="stSidebar"] {
